@@ -2,9 +2,11 @@ package lightclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -157,11 +159,67 @@ func (e *disagreementError) Error() string {
 	return b.String()
 }
 
+// errNoWitnessAnswered means witnesses are configured and none of them
+// answered. The primary alone is then not believed: with witnesses configured
+// the operator asked for corroboration, and a primary that names a height no
+// witness can serve is exactly the case corroboration exists for.
+var errNoWitnessAnswered = errors.New("no witness answered; the primary alone is not believed while witnesses are configured")
+
+// tip is the chain height every answering source has reached: the lowest tip
+// reported. With witnesses configured at least one of them must answer, so the
+// primary alone can never move the node to a height nobody else has.
+func (cc *crossChecker) tip(ctx context.Context) (int64, error) {
+	all := append([]source{cc.primary}, cc.witnesses...)
+	tips := make([]int64, len(all))
+	errs := make([]error, len(all))
+
+	var wg sync.WaitGroup
+	for i, s := range all {
+		wg.Add(1)
+		go func(i int, s source) {
+			defer wg.Done()
+			st, err := s.cli.NodeStatus(ctx)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			h, err := strconv.ParseInt(st.Result.SyncInfo.LatestBlockHeight, 10, 64)
+			if err != nil || h < 0 {
+				errs[i] = fmt.Errorf("unreadable height %q", st.Result.SyncInfo.LatestBlockHeight)
+				return
+			}
+			tips[i] = h
+		}(i, s)
+	}
+	wg.Wait()
+
+	if errs[0] != nil {
+		return 0, fmt.Errorf("primary %s: %w", cc.primary.name, errs[0])
+	}
+	lowest := tips[0]
+	answered := 0
+	for i := 1; i < len(all); i++ {
+		if errs[i] != nil {
+			continue
+		}
+		answered++
+		if tips[i] < lowest {
+			lowest = tips[i]
+		}
+	}
+	if len(cc.witnesses) > 0 && answered == 0 {
+		return 0, errNoWitnessAnswered
+	}
+	return lowest, nil
+}
+
 // headerAt fetches one height from every configured endpoint and returns it only
 // if they agree.
 //
 // A witness that cannot be reached is not a disagreement - networks fail - so it
-// lowers the corroboration count rather than blocking the node. A witness that
+// lowers the corroboration count rather than blocking the node, as long as at
+// least one witness answers. When witnesses are configured and every one of them
+// fails, nothing is stored: the primary alone is not believed. A witness that
 // answers with a different block is a disagreement, and nothing is stored.
 func (cc *crossChecker) headerAt(ctx context.Context, height int64) (checkedHeader, error) {
 	type reply struct {
@@ -189,11 +247,18 @@ func (cc *crossChecker) headerAt(ctx context.Context, height int64) (checkedHead
 	}
 
 	byHash := map[string][]string{}
-	for _, r := range replies {
+	witnessesAnswered := 0
+	for i, r := range replies {
 		if r.err != nil || r.resp == nil {
 			continue
 		}
+		if i > 0 {
+			witnessesAnswered++
+		}
 		byHash[r.resp.Result.BlockID.Hash] = append(byHash[r.resp.Result.BlockID.Hash], r.name)
+	}
+	if len(cc.witnesses) > 0 && witnessesAnswered == 0 {
+		return checkedHeader{}, fmt.Errorf("block %d: %w", height, errNoWitnessAnswered)
 	}
 
 	if len(byHash) > 1 {

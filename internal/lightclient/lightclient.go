@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"sync"
 	"time"
 
@@ -130,14 +129,12 @@ func (lc *LightClient) syncLatest(ctx context.Context) error {
 		lc.mu.Unlock()
 	}()
 
-	status, err := lc.chain.NodeStatus(ctx)
+	// The tip every answering source has reached, not the primary's word
+	// alone: a primary naming a far-future height would otherwise be stored
+	// as the latest header and freeze the sync above every real block.
+	tip, err := lc.cc.tip(ctx)
 	if err != nil {
-		return fmt.Errorf("fetching node status: %w", err)
-	}
-
-	tip, err := strconv.ParseInt(status.Result.SyncInfo.LatestBlockHeight, 10, 64)
-	if err != nil {
-		return fmt.Errorf("parsing block height: %w", err)
+		return fmt.Errorf("fetching the chain tip: %w", err)
 	}
 
 	// One block behind the tip. Endpoints reach a new height at slightly
