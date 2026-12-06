@@ -92,6 +92,7 @@ func New(cfg config.Config) (*Daemon, error) {
 	var signer txSubmitter
 	var signerNote string
 	if native, why := NativeSigner(cfg, keys, lcdURL); native != nil {
+		native.SimulateFirst = true
 		signer, signerNote = &nativeSubmitter{s: native, gas: gasFromConfig(cfg)}, "native"
 	} else if cli, cliWhy := newCLISigner(cfg); cli != nil {
 		signer, signerNote = cli, "qorechaind ("+why+")"
@@ -384,6 +385,12 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 	if intervalBlocks <= 0 {
 		intervalBlocks = 1000
 	}
+	pacer := newHeartbeatPacer(intervalBlocks, check)
+	if pacer.intervalBlocks != intervalBlocks || pacer.check != check {
+		d.logger.Warn("heartbeat pacing raised to the minimum",
+			"interval_blocks", pacer.intervalBlocks, "check_interval", pacer.check)
+	}
+	check, intervalBlocks = pacer.check, pacer.intervalBlocks
 
 	ticker := time.NewTicker(check)
 	defer ticker.Stop()
@@ -423,18 +430,24 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		}
 		lastState = ""
 
-		last, _ := strconv.ParseInt(node.LightNode.LastHeartbeat, 10, 64)
-		if h-last < intervalBlocks {
+		due, err := pacer.due(h, node.LightNode.LastHeartbeat, time.Now())
+		if err != nil {
+			report("bad-record", "heartbeat: not submitting, the node record cannot be trusted", "error", err)
+			return
+		}
+		if !due {
 			return
 		}
 		res, err := d.signer.Submit(ctx, d.heartbeatKey(), d.cfg.KeyName, "lightnode", "heartbeat")
 		if err != nil {
-			d.logger.Warn("heartbeat failed", "error", err)
+			wait := pacer.failed(time.Now())
+			d.logger.Warn("heartbeat failed", "error", err, "next_attempt_in", wait)
 			if strings.Contains(err.Error(), "insufficient funds") {
 				d.checkFeeBalance(ctx, intervalBlocks)
 			}
 			return
 		}
+		pacer.submitted(h)
 		d.logger.Info("heartbeat in a block", "tx_hash", res.TxHash, "height", h)
 		d.checkFeeBalance(ctx, intervalBlocks)
 	}

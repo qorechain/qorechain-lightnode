@@ -56,6 +56,12 @@ type Signer struct {
 	mu sync.Mutex
 	// signBytesV2 is cached once seen; a network never switches back.
 	signBytesV2 bool
+
+	// SimulateFirst runs every signed transaction through the chain's
+	// simulate endpoint before broadcasting it, and does not broadcast one the
+	// chain would refuse. The unattended loops set it: a transaction refused
+	// in the block still costs its fee, a refused simulation costs nothing.
+	SimulateFirst bool
 }
 
 // NewSigner returns a signer with production defaults.
@@ -105,6 +111,11 @@ func (s *Signer) submit(ctx context.Context, gas uint64, hybrid bool, msgs []Any
 	tx, err := s.build(ctx, accNum, seq, gas, hybrid, msgs)
 	if err != nil {
 		return Result{}, err
+	}
+	if s.SimulateFirst {
+		if err := s.simulate(ctx, tx); err != nil {
+			return Result{}, err
+		}
 	}
 	hash, err := s.broadcast(ctx, tx)
 	if err != nil {
@@ -256,6 +267,27 @@ func findBaseAccount(raw json.RawMessage) (num, seq uint64, ok bool) {
 		}
 	}
 	return 0, 0, false
+}
+
+// simulate asks the chain to execute the signed transaction without
+// committing it. Any refusal, or an answer that cannot be read, stops the
+// submission: nothing is broadcast and no fee is spent.
+func (s *Signer) simulate(ctx context.Context, tx []byte) error {
+	reqBody, _ := json.Marshal(map[string]string{
+		"tx_bytes": base64.StdEncoding.EncodeToString(tx),
+	})
+	var resp struct {
+		GasInfo *struct {
+			GasUsed string `json:"gas_used"`
+		} `json:"gas_info"`
+	}
+	if err := s.postJSON(ctx, "/cosmos/tx/v1beta1/simulate", reqBody, &resp); err != nil {
+		return fmt.Errorf("simulation refused, not broadcast: %w", err)
+	}
+	if resp.GasInfo == nil {
+		return errors.New("simulation returned no gas_info, not broadcast")
+	}
+	return nil
 }
 
 // broadcast sends the transaction and returns its hash once the mempool has
