@@ -288,7 +288,7 @@ func runOnboard(cmd *cobra.Command, nonInteractive bool) error {
 	if cfgPath == "" {
 		cfgPath = filepath.Join(cfg.DataDir, "config.toml")
 	}
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
 		return fmt.Errorf("mkdir config dir: %w", err)
 	}
 	// Store the private key in the keyring.

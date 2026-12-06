@@ -190,9 +190,28 @@ func defaultDataDir() string {
 	return filepath.Join(home, ".qorechain-lightnode")
 }
 
+// configFileMode is the only mode config.toml is kept at: it holds the
+// dashboard bearer token, which must not be readable by other local users.
+const configFileMode os.FileMode = 0o600
+
+// TightenPermissions makes an existing config file readable by its owner
+// only. Files written by earlier releases were created 0644. It is best
+// effort: a read-only mount cannot be changed, and the node still starts.
+func TightenPermissions(path string) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if fi.Mode().Perm()&0o077 == 0 {
+		return nil
+	}
+	return os.Chmod(path, configFileMode)
+}
+
 // Load reads config from a TOML file.
 func Load(path string) (Config, error) {
 	cfg := DefaultConfig()
+	_ = TightenPermissions(path)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return cfg, fmt.Errorf("reading config: %w", err)
@@ -214,11 +233,16 @@ func Save(path string, cfg Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	f, err := os.Create(path)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, configFileMode)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	// OpenFile applies the mode only when it creates the file; an existing
+	// file keeps whatever mode it had.
+	if err := f.Chmod(configFileMode); err != nil {
+		return err
+	}
 	return toml.NewEncoder(f).Encode(cfg)
 }
 
