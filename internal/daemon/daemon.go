@@ -430,6 +430,7 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		}
 		lastState = ""
 
+		pacer.registeredAt(node.LightNode.RegisteredAt, h)
 		due, err := pacer.due(h, node.LightNode.LastHeartbeat, time.Now())
 		if err != nil {
 			report("bad-record", "heartbeat: not submitting, the node record cannot be trusted", "error", err)
@@ -452,6 +453,11 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		d.checkFeeBalance(ctx, intervalBlocks)
 	}
 
+	// A node earns nothing before its first heartbeat: check as soon as the
+	// first header is synced.
+	if !awaitHeight(ctx, d.lc.LatestHeight, 2*time.Second) {
+		return
+	}
 	tick()
 	for {
 		select {

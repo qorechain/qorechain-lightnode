@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"time"
@@ -62,6 +63,35 @@ func (p *heartbeatPacer) due(h int64, lastHeartbeat string, now time.Time) (bool
 		return false, nil
 	}
 	return true, nil
+}
+
+// registeredAt tells the pacer when the node's current registration was made,
+// as the chain reports it at synced height h. A registration newer than the
+// node's own last heartbeat starts with none: the next one is due at once
+// instead of an interval after a heartbeat of the previous registration. A
+// height that cannot be read, or lies above h, changes nothing.
+func (p *heartbeatPacer) registeredAt(height string, h int64) {
+	at, err := strconv.ParseInt(height, 10, 64)
+	if err != nil || at > h {
+		return
+	}
+	if at > p.lastSubmitted {
+		p.lastSubmitted = 0
+	}
+}
+
+// awaitHeight polls until the light client has a height, so the first
+// heartbeat check does not wait a whole check interval after start. It
+// reports false when ctx ends first.
+func awaitHeight(ctx context.Context, height func() int64, poll time.Duration) bool {
+	for height() == 0 {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(poll):
+		}
+	}
+	return true
 }
 
 // submitted records a heartbeat included at height h.

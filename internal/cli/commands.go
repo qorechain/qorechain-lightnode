@@ -83,7 +83,7 @@ func statusCmd() *cobra.Command {
 				case !registered:
 					fmt.Fprintf(w, "Registration:\tnot registered (run: %s register)\n", Binary)
 				default:
-					fmt.Fprintf(w, "Registration:\t%s, last heartbeat at height %s\n", node.LightNode.Status, node.LightNode.LastHeartbeat)
+					fmt.Fprintf(w, "Registration:\t%s\n", registrationLine(node.LightNode.Status, node.LightNode.LastHeartbeat))
 				}
 			}
 			w.Flush()
@@ -378,8 +378,8 @@ func registerCmd() *cobra.Command {
 			if registered, node, err := chain.LightNodeRegistration(ctx, cfg.OperatorAddress); err != nil {
 				return fmt.Errorf("checking the registration on %s: %w", cfg.RPCAddr, err)
 			} else if registered {
-				fmt.Printf("Already registered: %s is a %s node, status %s, last heartbeat at height %s. Nothing to do.\n",
-					cfg.OperatorAddress, node.LightNode.NodeType, node.LightNode.Status, node.LightNode.LastHeartbeat)
+				fmt.Printf("Already registered: %s is a %s node, status %s.\n",
+					cfg.OperatorAddress, node.LightNode.NodeType, registrationLine(node.LightNode.Status, node.LightNode.LastHeartbeat))
 				return nil
 			}
 
@@ -548,8 +548,34 @@ func registerNative(ctx context.Context, s *chaintx.Signer, nodePub []byte, node
 		return fmt.Errorf("registering the node: %w", err)
 	}
 	done("light node registered", r)
-	fmt.Printf("\nRun `%s start`: it heartbeats on its own from here.\n", Binary)
+
+	// Rewards begin with the first heartbeat, and the chain takes it right
+	// after the registration. The node is registered whatever happens to it,
+	// so a failure here is reported, not returned.
+	s.SimulateFirst = true
+	hb, err := s.Submit(ctx, firstHeartbeatGas, chaintx.MsgHeartbeat(op))
+	s.SimulateFirst = false
+	if err != nil {
+		fmt.Printf("\nThe node is registered, but its first heartbeat did not go through: %v\n", err)
+		fmt.Printf("Rewards begin with the first heartbeat. Run `%s start`: it sends one as soon as it is synced.\n", Binary)
+		return nil
+	}
+	done("first heartbeat", hb)
+	fmt.Printf("\nRewards begin with this heartbeat. Run `%s start` and keep it running: it sends the next ones on its own.\n", Binary)
 	return nil
+}
+
+// firstHeartbeatGas is the gas limit of the heartbeat `register` sends. A
+// heartbeat uses about 170,000; the simulation raises the limit if needed.
+const firstHeartbeatGas = 200000
+
+// registrationLine describes a registered node. The chain reports height 0
+// until the node's first heartbeat.
+func registrationLine(status, lastHeartbeat string) string {
+	if lastHeartbeat == "" || lastHeartbeat == "0" {
+		return fmt.Sprintf("%s, no heartbeat yet: rewards begin with the first heartbeat (run: %s start)", status, Binary)
+	}
+	return fmt.Sprintf("%s, last heartbeat at height %s", status, lastHeartbeat)
 }
 
 // validatorsCmd queries and displays bonded validators.

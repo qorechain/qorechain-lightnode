@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -73,5 +74,47 @@ func TestHeartbeatBacksOffAfterFailures(t *testing.T) {
 	p.submitted(6000)
 	if !p.notBefore.IsZero() || p.failures != 0 {
 		t.Fatal("a success did not clear the backoff")
+	}
+}
+
+// A node deregistered and registered again under a running daemon has no
+// heartbeat on its new record: it must not wait out the interval counted from
+// its last heartbeat under the old one, since it earns nothing until it beats.
+func TestANewRegistrationIsDueAtOnce(t *testing.T) {
+	p := newHeartbeatPacer(1000, time.Minute)
+	now := time.Unix(1_700_000_000, 0)
+	p.submitted(5000)
+	p.registeredAt("4000", 5100) // the registration that heartbeat belongs to
+	if due, _ := p.due(5100, "0", now); due {
+		t.Fatal("due again under the same registration")
+	}
+	p.registeredAt("9999", 5100) // above the synced height: not believed
+	p.registeredAt("junk", 5100)
+	if due, _ := p.due(5100, "0", now); due {
+		t.Fatal("an unreadable or future registration height reset the pacing")
+	}
+	p.registeredAt("5200", 5201)
+	if due, err := p.due(5201, "0", now); !due || err != nil {
+		t.Fatalf("new registration: due=%v err=%v, want due at once", due, err)
+	}
+}
+
+// At start the height is 0 until the first header is synced. The first check
+// runs as soon as it is known, not a whole check interval later.
+func TestTheFirstCheckRunsAsSoonAsTheNodeIsSynced(t *testing.T) {
+	calls := 0
+	height := func() int64 {
+		if calls++; calls < 4 {
+			return 0
+		}
+		return 77
+	}
+	if !awaitHeight(context.Background(), height, time.Millisecond) || calls != 4 {
+		t.Fatalf("stopped after %d reads, want 4", calls)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if awaitHeight(ctx, func() int64 { return 0 }, time.Millisecond) {
+		t.Fatal("reported synced after the context ended")
 	}
 }
