@@ -13,6 +13,7 @@ const (
 	TypeHeartbeat         = "/qorechain.lightnode.v1.MsgHeartbeat"
 	TypeClaimRewards      = "/qorechain.lightnode.v1.MsgClaimLightNodeRewards"
 	TypeRegisterPQCKeyV2  = "/qorechain.pqc.v1.MsgRegisterPQCKeyV2"
+	TypeRotatePQCKey      = "/qorechain.pqc.v1.MsgRotatePQCKey"
 	TypeDelegate          = "/cosmos.staking.v1beta1.MsgDelegate"
 	typePQCHybridSig      = "/qorechain.pqc.v1.PQCHybridSignature"
 	typeSecp256k1PubKey   = "/cosmos.crypto.secp256k1.PubKey"

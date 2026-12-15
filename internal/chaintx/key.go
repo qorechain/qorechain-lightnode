@@ -49,7 +49,10 @@ func NewOperatorKey() (OperatorKey, string, error) {
 // Keplr derive from the same words, so an operator can bring the account their
 // licence was bought for.
 func OperatorKeyFromMnemonic(mnemonic string) (OperatorKey, error) {
-	mnemonic = strings.Join(strings.Fields(mnemonic), " ")
+	mnemonic, err := CanonicalMnemonic(mnemonic)
+	if err != nil {
+		return OperatorKey{}, err
+	}
 	seed, err := bip39.NewSeedWithErrorChecking(mnemonic, "")
 	if err != nil {
 		return OperatorKey{}, fmt.Errorf("mnemonic: %w", err)

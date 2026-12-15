@@ -97,7 +97,7 @@ func keysCmd() *cobra.Command {
 		Use:   "keys",
 		Short: "Manage keyring",
 	}
-	cmd.AddCommand(keysCreateCmd(), keysListCmd(), keysShowCmd(), keysImportCmd(), keysExportCmd(), keysAddOperatorCmd())
+	cmd.AddCommand(keysCreateCmd(), keysListCmd(), keysShowCmd(), keysImportCmd(), keysExportCmd(), keysAddOperatorCmd(), keysRotatePQCCmd())
 	return cmd
 }
 
@@ -490,8 +490,10 @@ func registerNative(ctx context.Context, s *chaintx.Signer, nodePub []byte, node
 	}
 	switch {
 	case found && !bytes.Equal(registered, nodePub):
-		return errors.New("the operator account already has a different post-quantum key (registered elsewhere, " +
-			"for example from a wallet). This node cannot sign for it. Use a dedicated operator account")
+		return fmt.Errorf("the operator account already has a different post-quantum key (registered elsewhere, "+
+			"for example from a wallet), so it is not registered again. If that key came from this account's words, "+
+			"run `%s keys rotate-pqc` and enter them: the node then signs with it (moved to the canonical key if needed). "+
+			"If a wallet keeps its own key, use a dedicated operator account", Binary)
 	case found:
 		fmt.Println("  post-quantum key       already registered")
 	default:
@@ -503,9 +505,22 @@ func registerNative(ctx context.Context, s *chaintx.Signer, nodePub []byte, node
 		if err != nil {
 			return err
 		}
+		// Simulated first: a refused key (proof, reuse) costs no fee.
+		s.SimulateFirst = true
 		r, err := s.SubmitClassical(ctx, 400000, msg)
+		s.SimulateFirst = false
 		if err != nil {
-			return fmt.Errorf("registering the post-quantum key: %w", err)
+			// Registered meanwhile (another run, a wallet): the same key is
+			// success, a different one is the mismatch above.
+			if now, ok, qerr := s.RegisteredPQCKey(ctx); qerr == nil && ok {
+				if bytes.Equal(now, nodePub) {
+					fmt.Println("  post-quantum key       already registered")
+					break
+				}
+				return fmt.Errorf("the operator account got a different post-quantum key meanwhile. Run `%s keys rotate-pqc` "+
+					"if it came from this account's words, or use a dedicated operator account", Binary)
+			}
+			return fmt.Errorf("registering the post-quantum key: %w", keyErrorHint(err))
 		}
 		done("post-quantum key", r)
 	}
@@ -806,10 +821,24 @@ func choosePQCKey(ctx context.Context, cfg config.Config, keys keyring.Backend, 
 	if info, err := keys.Get(cfg.KeyName); err == nil && bytes.Equal(info.PubKey, registered) {
 		return nil, "this node's key " + cfg.KeyName + ", already registered on the account", nil
 	}
-	for i := range derived {
-		if bytes.Equal(derived[i].Pub, registered) {
-			return &derived[i], "the one already registered on the account, derived from these words (" + derived[i].Derivation + ")", nil
+	old := matchRegistered(derived, registered)
+	switch {
+	case old == nil:
+	case old.Canonical() || old.Derivation == chaintx.DerivationLegacy:
+		// The legacy key signs as well as any: it is kept, and `keys
+		// rotate-pqc` moves it to the canonical one when the operator wants.
+		return old, "the one already registered on the account, derived from these words (" + old.Derivation + ")", nil
+	default:
+		// Registered from the words exactly as typed (case, spacing): rotate
+		// to the canonical key, so every wallet and SDK derives the same one.
+		r, err := rotateToCanonical(ctx, lcd, cfg.ChainID, op, *old, derived[0])
+		if err != nil {
+			return old, fmt.Sprintf("the one already registered on the account, derived from the words as typed (%s). "+
+				"Rotating it to the canonical key failed (%v); the node signs with it meanwhile. "+
+				"Run `%s keys rotate-pqc` once the account has QOR for the fee", old.Derivation, err, Binary), nil
 		}
+		return &derived[0], fmt.Sprintf("the canonical key derived from these words; the account's key from the words as typed "+
+			"was rotated to it in block %d (%s)", r.Height, r.TxHash), nil
 	}
 	return nil, "", errors.New("the account already has a post-quantum key that is not derived from these words " +
 		"(a wallet that generates and keeps its own key). This node cannot sign for it. Use a dedicated operator account")

@@ -113,8 +113,18 @@ func (s *Signer) submit(ctx context.Context, gas uint64, hybrid bool, msgs []Any
 		return Result{}, err
 	}
 	if s.SimulateFirst {
-		if err := s.simulate(ctx, tx); err != nil {
+		used, err := s.simulate(ctx, tx)
+		if err != nil {
 			return Result{}, err
+		}
+		// The block charges more than the simulation (signature checks,
+		// size): a limit within 20% of the simulated gas is raised to 1.3x,
+		// so a transaction the simulation passed does not run out of gas.
+		if used*12/10 > gas {
+			gas = used * 13 / 10
+			if tx, err = s.build(ctx, accNum, seq, gas, hybrid, msgs); err != nil {
+				return Result{}, err
+			}
 		}
 	}
 	hash, err := s.broadcast(ctx, tx)
@@ -272,7 +282,7 @@ func findBaseAccount(raw json.RawMessage) (num, seq uint64, ok bool) {
 // simulate asks the chain to execute the signed transaction without
 // committing it. Any refusal, or an answer that cannot be read, stops the
 // submission: nothing is broadcast and no fee is spent.
-func (s *Signer) simulate(ctx context.Context, tx []byte) error {
+func (s *Signer) simulate(ctx context.Context, tx []byte) (uint64, error) {
 	reqBody, _ := json.Marshal(map[string]string{
 		"tx_bytes": base64.StdEncoding.EncodeToString(tx),
 	})
@@ -282,12 +292,16 @@ func (s *Signer) simulate(ctx context.Context, tx []byte) error {
 		} `json:"gas_info"`
 	}
 	if err := s.postJSON(ctx, "/cosmos/tx/v1beta1/simulate", reqBody, &resp); err != nil {
-		return fmt.Errorf("simulation refused, not broadcast: %w", err)
+		return 0, fmt.Errorf("simulation refused, not broadcast: %w", err)
 	}
 	if resp.GasInfo == nil {
-		return errors.New("simulation returned no gas_info, not broadcast")
+		return 0, errors.New("simulation returned no gas_info, not broadcast")
 	}
-	return nil
+	used, err := strconv.ParseUint(resp.GasInfo.GasUsed, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("simulation returned unreadable gas_used %q, not broadcast", resp.GasInfo.GasUsed)
+	}
+	return used, nil
 }
 
 // broadcast sends the transaction and returns its hash once the mempool has

@@ -1,0 +1,163 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/qorechain/qorechain-lightnode/internal/chaintx"
+	"github.com/qorechain/qorechain-lightnode/internal/client"
+	"github.com/qorechain/qorechain-lightnode/internal/config"
+	"github.com/qorechain/qorechain-lightnode/internal/keyring"
+)
+
+// keyErrorHint turns the chain's refusals of a post-quantum key message into
+// what the operator should do. Every one of them comes back from simulation,
+// before anything is broadcast, so no fee is spent.
+func keyErrorHint(err error) error {
+	if err == nil {
+		return nil
+	}
+	s := err.Error()
+	switch {
+	case strings.Contains(s, "proof of possession") || strings.Contains(s, "code 231"):
+		return fmt.Errorf("%w\n\nThe chain could not check that this node holds the key (proof of possession). "+
+			"Nothing was broadcast and no fee was spent. Update to the latest %s and run `%s register` again; "+
+			"if it still fails, create a fresh node key with `%s keys create`", err, Binary, Binary, Binary)
+	case strings.Contains(s, "no post-quantum protection") || strings.Contains(s, "code 230"):
+		return fmt.Errorf("%w\n\nThe chain refuses this post-quantum key. Create a new node key with `%s keys create`", err, Binary)
+	case strings.Contains(s, "used by this account before") || strings.Contains(s, "code 232"):
+		return fmt.Errorf("%w\n\nThe account used this key before and the chain does not take it back. Create a new node key with `%s keys create`", err, Binary)
+	}
+	return err
+}
+
+// rotateToCanonical moves the account from old, its registered key, to the
+// canonical key derived from its words. It simulates first, so a refusal
+// costs nothing.
+func rotateToCanonical(ctx context.Context, lcd, chainID string, op chaintx.OperatorKey, old, canonical chaintx.PQCKey) (chaintx.Result, error) {
+	msg, err := chaintx.MsgRotatePQCKeyTo(chainID, op.Address(), old, canonical)
+	if err != nil {
+		return chaintx.Result{}, err
+	}
+	s := chaintx.NewSigner(lcd, chainID, op, old.Pub, old.Priv)
+	s.SimulateFirst = true
+	r, err := s.Submit(ctx, 400000, msg)
+	if err != nil {
+		return r, keyErrorHint(err)
+	}
+	return r, nil
+}
+
+// matchRegistered finds, among the keys derived from the words, the one the
+// account registered.
+func matchRegistered(derived []chaintx.PQCKey, registered []byte) *chaintx.PQCKey {
+	for i := range derived {
+		if bytes.Equal(derived[i].Pub, registered) {
+			return &derived[i]
+		}
+	}
+	return nil
+}
+
+// keysRotatePQCCmd moves an account whose post-quantum key came from an older
+// derivation of its words (the words as typed, or the dashboard's older form)
+// to the canonical key, and makes that the key this node signs with.
+func keysRotatePQCCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "rotate-pqc",
+		Short: "Rotate the operator account's post-quantum key to the canonical one derived from its words",
+		Long: `Reads the operator account's words from standard input, finds which
+derivation of them produced the key registered on the account, and, unless it
+is already the canonical one, rotates the account to the canonical key. The
+rotation is simulated first, so a refusal costs no fee. The node then signs
+with the canonical key.`,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := LoadConfig()
+			if err != nil {
+				return err
+			}
+			keys, err := keyring.New(cfg.KeyringBackend, cfg.DataDir)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(cmd.ErrOrStderr(), "Enter the operator account's words, then Enter:")
+			line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+			if err != nil && line == "" {
+				return fmt.Errorf("reading the words: %w", err)
+			}
+			op, err := chaintx.OperatorKeyFromMnemonic(line)
+			if err != nil {
+				return err
+			}
+			if cfg.OperatorAddress != "" && cfg.OperatorAddress != op.Address() {
+				return fmt.Errorf("these words are account %s, but operator_address is %s", op.Address(), cfg.OperatorAddress)
+			}
+			lcd := cfg.APIAddr
+			if lcd == "" {
+				lcd = client.DeriveLCDURL(cfg.RPCAddr)
+			}
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			registered, found, err := chaintx.NewSigner(lcd, cfg.ChainID, op, nil, nil).RegisteredPQCKey(ctx)
+			if err != nil {
+				return fmt.Errorf("reading the account's post-quantum key: %w", err)
+			}
+			if !found {
+				return fmt.Errorf("%s has no post-quantum key yet: run `%s register`, which registers the canonical one", op.Address(), Binary)
+			}
+			derived, err := chaintx.PQCKeysFromMnemonic(op.Address(), line)
+			if err != nil {
+				return err
+			}
+			old := matchRegistered(derived, registered)
+			if old == nil {
+				return errors.New("the account's post-quantum key is not derived from these words (a wallet that keeps its own key). " +
+					"Rotate it from that wallet, or use a dedicated operator account")
+			}
+			out := cmd.OutOrStdout()
+			target := derived[0]
+			if !old.Canonical() {
+				r, err := rotateToCanonical(ctx, lcd, cfg.ChainID, op, *old, target)
+				if err != nil {
+					return fmt.Errorf("rotating from the %s key: %w", old.Derivation, err)
+				}
+				fmt.Fprintf(out, "Rotated the post-quantum key from the %s derivation to the canonical one in block %d (%s).\n", old.Derivation, r.Height, r.TxHash)
+			} else {
+				fmt.Fprintln(out, "The registered key is already the canonical one.")
+			}
+			return useOperatorPQCKey(keys, &cfg, target, out)
+		},
+	}
+}
+
+// useOperatorPQCKey stores key as the node's operator-pqc keyring entry
+// (replacing an older one) and points key_name at it.
+func useOperatorPQCKey(keys keyring.Backend, cfg *config.Config, key chaintx.PQCKey, out interface{ Write([]byte) (int, error) }) error {
+	if info, err := keys.Get(operatorPQCKeyName); err == nil {
+		if bytes.Equal(info.PubKey, key.Pub) && cfg.KeyName == operatorPQCKeyName {
+			fmt.Fprintf(out, "This node already signs with it (%s).\n", operatorPQCKeyName)
+			return nil
+		}
+		if err := keys.Delete(operatorPQCKeyName); err != nil {
+			return fmt.Errorf("replacing %s: %w", operatorPQCKeyName, err)
+		}
+	}
+	if _, err := keys.Import(operatorPQCKeyName, keyring.KeyTypeDilithium5, key.Priv); err != nil {
+		return fmt.Errorf("storing the post-quantum key: %w", err)
+	}
+	cfg.KeyName = operatorPQCKeyName
+	if err := config.Save(CfgFile, *cfg); err != nil {
+		return fmt.Errorf("key stored, but writing %s failed: %w", CfgFile, err)
+	}
+	fmt.Fprintf(out, "This node now signs with it (%s). Restart `%s start` if it is running.\n", operatorPQCKeyName, Binary)
+	return nil
+}
