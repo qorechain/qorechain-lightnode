@@ -444,8 +444,8 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		}
 		res, err := d.signer.Submit(ctx, d.heartbeatKey(), d.cfg.KeyName, "lightnode", "heartbeat")
 		if err != nil {
-			if pacer.retryEarly(err) {
-				return heartbeatPoll
+			if wait, early := pacer.refusedEarly(err); early {
+				return wait
 			}
 			wait := pacer.failed(time.Now())
 			d.logger.Warn("heartbeat failed", "error", err, "next_attempt_in", wait)

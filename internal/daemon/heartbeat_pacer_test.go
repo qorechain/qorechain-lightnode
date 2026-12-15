@@ -122,8 +122,8 @@ func TestTheFirstCheckRunsAsSoonAsTheNodeIsSynced(t *testing.T) {
 }
 
 // Uptime is heartbeats sent over heartbeats expected, and the chain refuses a
-// heartbeat before the interval has passed, so every block a heartbeat is late
-// is lost for good. On a simulated chain the node must send within a few
+// heartbeat before the interval has passed, so time lost
+// to a late heartbeat cannot be made up. On a simulated chain the node must send within a few
 // blocks of the due height, never before it, without polling all the time.
 func TestHeartbeatsKeepToTheDueHeight(t *testing.T) {
 	for _, blockTime := range []time.Duration{1100 * time.Millisecond, 1500 * time.Millisecond, 3 * time.Second, 6 * time.Second} {
@@ -181,32 +181,56 @@ func TestNextCheckStaysWithinItsBounds(t *testing.T) {
 	}
 }
 
-// The endpoint that simulates can be a block behind the one that reported the
-// tip. That refusal costs nothing and clears with the next block, so it is
-// retried at once, but not for ever: past a few tries it backs off like any
-// other failure (interval_blocks below the chain's own interval).
-func TestTooEarlyIsRetriedBrieflyThenBacksOff(t *testing.T) {
+// A heartbeat the simulation calls too early costs nothing. The endpoint that
+// simulates can be a block behind the one that gave the height, so it is
+// retried at once a few times, then at the check interval: never with the
+// growing backoff of a real failure, which would make the node later still.
+func TestTooEarlyIsRetriedWithoutBackoff(t *testing.T) {
 	p := newHeartbeatPacer(1000, time.Minute)
 	sim := errors.New(`simulation refused, not broadcast: HTTP 400: {"code":9,"message":"heartbeat submitted too early"}`)
 	for i := 0; i < maxEarlyRetries; i++ {
-		if !p.retryEarly(sim) {
-			t.Fatalf("try %d not retried", i+1)
+		if wait, ok := p.refusedEarly(sim); !ok || wait != heartbeatPoll {
+			t.Fatalf("try %d: wait %s, early %v", i+1, wait, ok)
 		}
 	}
-	if p.retryEarly(sim) {
-		t.Fatal("still retrying at once after the limit")
+	for i := 0; i < 20; i++ {
+		if wait, ok := p.refusedEarly(sim); !ok || wait != time.Minute {
+			t.Fatalf("after the quick tries: wait %s, early %v, want the check interval", wait, ok)
+		}
 	}
 	p.submitted(5000)
-	if !p.retryEarly(sim) {
+	if wait, _ := p.refusedEarly(sim); wait != heartbeatPoll {
 		t.Fatal("a success did not clear the count")
 	}
 	for _, e := range []string{
 		"failed in the block: code 9: heartbeat submitted too early", // cost a fee
 		"simulation refused, not broadcast: insufficient funds",
 	} {
-		if p.retryEarly(errors.New(e)) {
-			t.Errorf("retried at once: %s", e)
+		if _, ok := p.refusedEarly(errors.New(e)); ok {
+			t.Errorf("not treated as a failure: %s", e)
 		}
+	}
+}
+
+// Where the chain keeps the minimum interval across a deregistration, the
+// first heartbeat of a new registration is refused until the interval since
+// the previous one has passed. The node knows when that was: it goes back to
+// pacing by it and sends on time.
+func TestANewRegistrationRefusedAsEarlyWaitsForTheOldInterval(t *testing.T) {
+	p := newHeartbeatPacer(1000, time.Minute)
+	now := time.Unix(1_700_000_000, 0)
+	p.submitted(5000)
+	p.registeredAt("5200", 5201)
+	if due, _ := p.due(5201, "0", now); !due {
+		t.Fatal("not tried at once")
+	}
+	p.refusedEarly(errors.New("simulation refused, not broadcast: heartbeat submitted too early"))
+	p.registeredAt("5200", 5202) // the next check reads the same record
+	if due, _ := p.due(5999, "0", now); due {
+		t.Fatal("tried again before the interval since the previous heartbeat")
+	}
+	if due, _ := p.due(6000, "0", now); !due {
+		t.Fatal("not due once the interval since the previous heartbeat has passed")
 	}
 }
 

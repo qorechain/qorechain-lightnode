@@ -556,8 +556,7 @@ func registerNative(ctx context.Context, s *chaintx.Signer, nodePub []byte, node
 	hb, err := s.Submit(ctx, firstHeartbeatGas, chaintx.MsgHeartbeat(op))
 	s.SimulateFirst = false
 	if err != nil {
-		fmt.Printf("\nThe node is registered, but its first heartbeat did not go through: %v\n", err)
-		fmt.Printf("Rewards begin with the first heartbeat. Run `%s start`: it sends one as soon as it is synced.\n", Binary)
+		fmt.Printf("\n%s\n", firstHeartbeatNote(err))
 		return nil
 	}
 	done("first heartbeat", hb)
@@ -568,6 +567,18 @@ func registerNative(ctx context.Context, s *chaintx.Signer, nodePub []byte, node
 // firstHeartbeatGas is the gas limit of the heartbeat `register` sends. A
 // heartbeat uses about 170,000; the simulation raises the limit if needed.
 const firstHeartbeatGas = 200000
+
+// firstHeartbeatNote explains why `register` ends without a heartbeat. The
+// node is registered either way.
+func firstHeartbeatNote(err error) string {
+	if strings.Contains(err.Error(), "too early") {
+		return fmt.Sprintf("The node is registered. Its heartbeat is not due yet: the chain takes one only after the full interval "+
+			"since this account's previous one. Run `%s start` and keep it running: it sends the heartbeat as soon as it is due, "+
+			"and rewards begin with it.", Binary)
+	}
+	return fmt.Sprintf("The node is registered, but its first heartbeat did not go through: %v\n"+
+		"Rewards begin with the first heartbeat. Run `%s start`: it sends one as soon as it is synced.", err, Binary)
+}
 
 // registrationLine describes a registered node. The chain reports height 0
 // until the node's first heartbeat.

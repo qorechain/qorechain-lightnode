@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/big"
 	"net/http"
@@ -111,5 +112,18 @@ func TestStatusSaysRewardsBeginWithTheFirstHeartbeat(t *testing.T) {
 	}
 	if got := registrationLine("active", "11922902"); got != "active, last heartbeat at height 11922902" {
 		t.Errorf("a node with heartbeats: %s", got)
+	}
+}
+
+// A node registered again less than an interval after its last heartbeat may
+// have to wait for the rest of it. That is not a failure.
+func TestAnEarlyFirstHeartbeatIsExplained(t *testing.T) {
+	got := firstHeartbeatNote(errors.New(`simulation refused, not broadcast: {"code":9,"message":"heartbeat submitted too early"}`))
+	if !strings.Contains(got, "not due yet") || strings.Contains(got, "did not go through") || !strings.Contains(got, "start") {
+		t.Errorf("too early: %s", got)
+	}
+	got = firstHeartbeatNote(errors.New("simulation refused, not broadcast: insufficient funds"))
+	if !strings.Contains(got, "did not go through") || !strings.Contains(got, "insufficient funds") || !strings.Contains(got, "is registered") {
+		t.Errorf("other failure: %s", got)
 	}
 }

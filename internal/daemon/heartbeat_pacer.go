@@ -28,7 +28,7 @@ const (
 	// next, shorter wait closes the rest.
 	heartbeatBlockPace = 800 * time.Millisecond
 	// maxEarlyRetries is how often a heartbeat the simulation calls too early
-	// is retried at once before it counts as a failure.
+	// is retried at once before the node goes back to the check interval.
 	maxEarlyRetries = 10
 	// maxAheadOfSynced is how far above the verified height a reported height
 	// is still believed. Headers are synced every 5s, one block behind.
@@ -44,6 +44,8 @@ type heartbeatPacer struct {
 	check          time.Duration
 
 	lastSubmitted int64     // height of the last heartbeat this process saw included
+	previous      int64     // lastSubmitted under the registration before this one
+	keepPrevious  bool      // the chain counts the interval from previous
 	failures      int       // consecutive failed submissions
 	early         int       // consecutive "too early" refusals retried at once
 	notBefore     time.Time // no submission before this time (backoff)
@@ -84,8 +86,8 @@ func (p *heartbeatPacer) due(h int64, lastHeartbeat string, now time.Time) (bool
 // nextCheck is how long to wait before looking again. Far from the due height
 // it is the configured check interval; closer, the wait shrinks with the
 // blocks left, so the heartbeat goes out as the due height is reached instead
-// of up to a check interval after it. Each late block is uptime lost for good:
-// the chain refuses a heartbeat sent early to make up for it.
+// of up to a check interval after it. Lateness lowers the node's uptime and
+// cannot be made up: the chain refuses a heartbeat sent early.
 func (p *heartbeatPacer) nextCheck(h int64, lastHeartbeat string) time.Duration {
 	last, err := strconv.ParseInt(lastHeartbeat, 10, 64)
 	if err != nil || last < 0 || last > h {
@@ -104,16 +106,25 @@ func (p *heartbeatPacer) nextCheck(h int64, lastHeartbeat string) time.Duration 
 	return heartbeatPoll
 }
 
-// retryEarly reports whether a refused heartbeat is simply a block early and
-// worth retrying at once: the simulation said so, which costs nothing. The
-// endpoint that simulates may be a block behind the one that gave the height.
-func (p *heartbeatPacer) retryEarly(err error) bool {
+// refusedEarly handles a heartbeat the simulation called too early, which
+// costs nothing, and returns the wait before the next try; false means err is
+// something else. Where the interval also runs across a deregistration, the
+// first heartbeat of a new registration is refused this way: the pacer then
+// counts from the node's previous heartbeat again. Otherwise the endpoint that
+// simulates is usually a block behind, which a few quick tries get past.
+func (p *heartbeatPacer) refusedEarly(err error) (time.Duration, bool) {
 	s := err.Error()
-	if !strings.Contains(s, "simulation refused") || !strings.Contains(s, "too early") || p.early >= maxEarlyRetries {
-		return false
+	if !strings.Contains(s, "simulation refused") || !strings.Contains(s, "too early") {
+		return 0, false
+	}
+	if p.previous > p.lastSubmitted {
+		p.lastSubmitted, p.keepPrevious = p.previous, true
+	}
+	if p.early >= maxEarlyRetries {
+		return p.check, true
 	}
 	p.early++
-	return true
+	return heartbeatPoll, true
 }
 
 // nearSynced is the height to pace by: the one the endpoints report, when it
@@ -135,8 +146,8 @@ func (p *heartbeatPacer) registeredAt(height string, h int64) {
 	if err != nil || at > h {
 		return
 	}
-	if at > p.lastSubmitted {
-		p.lastSubmitted = 0
+	if at > p.lastSubmitted && p.lastSubmitted > 0 && !p.keepPrevious {
+		p.previous, p.lastSubmitted = p.lastSubmitted, 0
 	}
 }
 
@@ -159,6 +170,7 @@ func (p *heartbeatPacer) submitted(h int64) {
 	if h > p.lastSubmitted {
 		p.lastSubmitted = h
 	}
+	p.previous, p.keepPrevious = 0, false
 	p.failures = 0
 	p.early = 0
 	p.notBefore = time.Time{}
