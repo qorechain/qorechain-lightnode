@@ -43,7 +43,7 @@ import (
 )
 
 // Version is the light node version this build came from.
-func Version() string { return "3.1.15" }
+func Version() string { return "3.1.16" }
 
 // Node is a light node running inside an Android app.
 //
