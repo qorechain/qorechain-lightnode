@@ -32,7 +32,7 @@ On desktop the daemon signs by driving the bundled `qorechaind` CLI
 
 QoreX cannot sign for it either. Its spec requires StrongBox Keystore and
 biometric confirmation on every signature, and it exposes no signing API to
-other apps. A heartbeat is due every ~54 minutes forever, so that is the right
+other apps. A heartbeat is due every 1,000 blocks forever, so that is the right
 rule for a wallet and the wrong one for a node.
 
 The agreed direction, from the QoreX spec owner: a separate heartbeat-only key
@@ -47,8 +47,9 @@ heartbeat.
 ### Why a foreground service
 
 The chain marks a node inactive after `heartbeat_interval +
-heartbeat_grace_period` blocks without a beat. On mainnet that is 1,100 blocks,
-about **58 minutes** at the October 2026 cadence of ~3.2 s/block. Below
+heartbeat_grace_period` blocks without a beat. On mainnet that is 1,100 blocks.
+How long that takes follows the block time, which changes: the app measures it
+and shows both figures. At 2.5 s/block it is about 46 minutes. Below
 `min_uptime_for_rewards` (0.8) it earns nothing.
 
 Doze can defer ordinary background work on a stationary, unplugged phone for

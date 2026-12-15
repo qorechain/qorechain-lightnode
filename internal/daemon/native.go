@@ -61,7 +61,7 @@ func NativeSigner(cfg config.Config, keys keyring.Backend, lcd string) (*chaintx
 //
 // The fee is charged on the gas limit, not on the gas used, so a limit far
 // above what a heartbeat uses was paid for on every heartbeat: 300,000 declared
-// for ~165,000-172,000 used, about 2 QOR a day on mainnet. The limit for each
+// for ~165,000-172,000 used. The limit for each
 // transaction kind is the gas its last run used plus a quarter (gasMargin),
 // within [gasFloor, gas]; the first run, and any run after one that ran out of
 // gas, uses gas, the configured ceiling.

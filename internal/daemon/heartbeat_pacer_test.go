@@ -59,19 +59,19 @@ func TestHeartbeatRemembersItsOwnLastSubmission(t *testing.T) {
 func TestHeartbeatBacksOffAfterFailures(t *testing.T) {
 	p := newHeartbeatPacer(1000, time.Minute)
 	now := time.Unix(1_700_000_000, 0)
-	w1 := p.failed(now)
+	w1 := p.failed(now, errors.New("failed in the block: code 5"))
 	if due, _ := p.due(5000, "0", now.Add(w1/2)); due {
 		t.Fatal("retried inside the backoff")
 	}
 	if due, _ := p.due(5000, "0", now.Add(w1)); !due {
 		t.Fatal("not retried after the backoff")
 	}
-	w2 := p.failed(now)
+	w2 := p.failed(now, errors.New("failed in the block: code 5"))
 	if w2 <= w1 {
 		t.Fatalf("backoff did not grow: %s then %s", w1, w2)
 	}
 	for i := 0; i < 20; i++ {
-		w2 = p.failed(now)
+		w2 = p.failed(now, errors.New("failed in the block: code 5"))
 	}
 	if w2 > maxHeartbeatBackoff {
 		t.Fatalf("backoff %s above the cap", w2)
@@ -129,7 +129,7 @@ func TestTheFirstCheckRunsAsSoonAsTheNodeIsSynced(t *testing.T) {
 // to a late heartbeat cannot be made up. On a simulated chain the node must send within a few
 // blocks of the due height, never before it, without polling all the time.
 func TestHeartbeatsKeepToTheDueHeight(t *testing.T) {
-	for _, blockTime := range []time.Duration{1100 * time.Millisecond, 1500 * time.Millisecond, 3 * time.Second, 6 * time.Second} {
+	for _, blockTime := range []time.Duration{1100 * time.Millisecond, 1500 * time.Millisecond, 2500 * time.Millisecond, 3 * time.Second, 4800 * time.Millisecond, 6 * time.Second} {
 		p := newHeartbeatPacer(1000, time.Minute)
 		genesis := time.Unix(1_700_000_000, 0)
 		now := genesis.Add(5000 * blockTime)
@@ -265,5 +265,35 @@ func TestTooEarlyIsReadFromTheChainCode(t *testing.T) {
 	}
 	if _, ok := p.refusedEarly(refused("lightnode", 4, "node not registered, not too early")); ok {
 		t.Error("the words won over another lightnode code")
+	}
+}
+
+// The chain marks a node inactive 100 blocks after its heartbeat was due:
+// about four minutes at 2.5s a block. Passing failures that cost nothing must
+// leave room for several tries inside that.
+func TestFreeFailuresAreRetriedInsideTheGracePeriod(t *testing.T) {
+	const grace = 100 * 2500 * time.Millisecond
+	p := newHeartbeatPacer(1000, time.Minute)
+	now := time.Unix(1_700_000_000, 0)
+	free := errors.New("reading the account: context deadline exceeded")
+	var total time.Duration
+	tries := 0
+	for total < grace {
+		total += p.failed(now, free)
+		tries++
+	}
+	if tries < 5 {
+		t.Errorf("%d tries inside the grace period, want at least 5", tries)
+	}
+	// A transaction that reached the chain may have cost its fee: the first
+	// pause stays the check interval.
+	for _, e := range []string{
+		"failed in the block: code 5: insufficient funds",
+		"broadcast AB but not in a block after 1m0s",
+	} {
+		q := newHeartbeatPacer(1000, time.Minute)
+		if w := q.failed(now, errors.New(e)); w != time.Minute {
+			t.Errorf("%s: first pause %s, want the check interval", e, w)
+		}
 	}
 }

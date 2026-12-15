@@ -15,8 +15,8 @@ import android.util.Log
  *
  * Foreground, not WorkManager, and the reason is a number. The chain marks a
  * node inactive once it goes heartbeat_interval + heartbeat_grace_period blocks
- * without a beat; at the October 2026 cadence of ~3.2 s/block that is about 59
- * minutes. Doze defers deferrable work on a stationary unplugged phone for
+ * without a beat; how long that is follows the block time (about 46 minutes at
+ * 2.5 s/block). Doze defers deferrable work on a stationary unplugged phone for
  * longer than that, so a periodic job cannot be relied on to meet it. This
  * build does not heartbeat (see Node.cannotEarnReason), but a node that is
  * supposed to be verifying the chain should not silently stop doing so either,

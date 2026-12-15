@@ -447,12 +447,12 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 			if wait, early := pacer.refusedEarly(err); early {
 				return wait
 			}
-			wait := pacer.failed(time.Now())
+			wait := pacer.failed(time.Now(), err)
 			d.logger.Warn("heartbeat failed", "error", err, "next_attempt_in", wait)
 			if strings.Contains(err.Error(), "insufficient funds") {
 				d.checkFeeBalance(ctx, intervalBlocks)
 			}
-			return check
+			return wait
 		}
 		h = nearSynced(h, res.Height) // the block it is in, when the signer says
 		pacer.submitted(h)

@@ -211,8 +211,8 @@ func (n *Node) RewardPoolJSON() string {
 // This is the number that decides whether a phone can hold a registered node at
 // all. The chain marks a node inactive once it goes heartbeat_interval +
 // heartbeat_grace_period without a beat, and an inactive node falls below
-// min_uptime_for_rewards and earns nothing. At the October 2026 cadence that
-// deadline is about 59 minutes, while Doze can defer deferrable work past an
+// min_uptime_for_rewards and earns nothing. The deadline
+// follows the block time (about 46 minutes at 2.5 s/block), while Doze can defer deferrable work past an
 // hour on a stationary unplugged device - so a periodic WorkManager job cannot
 // hold the floor and a foreground service is the only honest answer.
 //

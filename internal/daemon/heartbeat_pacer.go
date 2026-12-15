@@ -17,17 +17,16 @@ const (
 	minHeartbeatIntervalBlocks = 100
 	// minHeartbeatCheck is the shortest pause between two checks.
 	minHeartbeatCheck = 10 * time.Second
-	// maxHeartbeatBackoff caps the pause after failed submissions. It stays
-	// well inside the chain's grace window so a transient failure does not
-	// cost the node its active status.
+	// maxHeartbeatBackoff caps the pause after failed submissions, for a
+	// failure that lasts (no funds, an endpoint that stays down).
 	maxHeartbeatBackoff = 10 * time.Minute
 	// heartbeatPoll is the pause between two checks right before the due
 	// height.
 	heartbeatPoll = time.Second
 	// heartbeatBlockPace is the shortest block time the wait before the due
-	// height allows for. The chain makes a block about every 1.5s; waiting
-	// less than that per missing block lands before the due height, and the
-	// next, shorter wait closes the rest.
+	// height allows for, not an estimate of the real one, which differs per
+	// network and changes. Waiting this little per missing block lands before
+	// the due height, and the next, shorter wait closes the rest.
 	heartbeatBlockPace = 800 * time.Millisecond
 	// maxEarlyRetries is how often a heartbeat the simulation calls too early
 	// is retried at once before the node goes back to the check interval.
@@ -178,10 +177,16 @@ func (p *heartbeatPacer) submitted(h int64) {
 }
 
 // failed records a failed submission and returns how long the node waits
-// before the next attempt: the check interval, doubled per failure, capped.
-func (p *heartbeatPacer) failed(now time.Time) time.Duration {
+// before the next attempt, doubled per failure and capped. One that may have
+// cost a fee starts at the check interval. One that never reached a block, such
+// as an endpoint that did not answer, starts at minHeartbeatCheck: the chain
+// allows only 100 blocks past the due height before it marks the node inactive.
+func (p *heartbeatPacer) failed(now time.Time, err error) time.Duration {
 	p.failures++
-	wait := p.check
+	wait := minHeartbeatCheck
+	if s := err.Error(); strings.Contains(s, "failed in the block") || strings.Contains(s, "not in a block") {
+		wait = p.check
+	}
 	for i := 1; i < p.failures && wait < maxHeartbeatBackoff; i++ {
 		wait *= 2
 	}
