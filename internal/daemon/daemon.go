@@ -390,7 +390,7 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		d.logger.Warn("heartbeat pacing raised to the minimum",
 			"interval_blocks", pacer.intervalBlocks, "check_interval", pacer.check)
 	}
-	check, intervalBlocks = pacer.check, pacer.intervalBlocks
+	check = pacer.check
 
 	var lastState string // last reason logged, so a steady state is not repeated every tick
 	report := func(state, msg string, args ...any) {
@@ -433,6 +433,14 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		}
 		lastState = ""
 
+		if now := time.Now(); pacer.intervalStale(now) {
+			if params, err := d.chain.LightNodeParams(ctx); err == nil {
+				pacer.intervalRead(now)
+				if pacer.setInterval(params.HeartbeatInterval) {
+					d.logger.Info("heartbeat interval taken from the chain", "blocks", pacer.intervalBlocks)
+				}
+			}
+		}
 		pacer.registeredAt(node.LightNode.RegisteredAt, h)
 		due, err := pacer.due(h, node.LightNode.LastHeartbeat, time.Now())
 		if err != nil {
@@ -450,14 +458,14 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 			wait := pacer.failed(time.Now(), err)
 			d.logger.Warn("heartbeat failed", "error", err, "next_attempt_in", wait)
 			if strings.Contains(err.Error(), "insufficient funds") {
-				d.checkFeeBalance(ctx, intervalBlocks)
+				d.checkFeeBalance(ctx, pacer.intervalBlocks)
 			}
 			return wait
 		}
 		h = nearSynced(h, res.Height) // the block it is in, when the signer says
 		pacer.submitted(h)
 		d.logger.Info("heartbeat in a block", "tx_hash", res.TxHash, "height", h)
-		d.checkFeeBalance(ctx, intervalBlocks)
+		d.checkFeeBalance(ctx, pacer.intervalBlocks)
 		return check
 	}
 

@@ -72,7 +72,7 @@ type Config struct {
 type HeartbeatConfig struct {
 	Enabled        bool   `toml:"enabled"`         // submit on-chain heartbeats
 	CheckInterval  string `toml:"check_interval"`  // how often to check if a heartbeat is due, e.g. "60s"
-	IntervalBlocks int64  `toml:"interval_blocks"` // min blocks between heartbeats; match the chain's heartbeat_interval param (default 1000)
+	IntervalBlocks int64  `toml:"interval_blocks"` // blocks between heartbeats until the chain's heartbeat_interval has been read; the chain's value then applies
 	QorechaindPath string `toml:"qorechaind_path"` // path to the qorechaind binary; empty = look up "qorechaind" on PATH
 	QorechaindHome string `toml:"qorechaind_home"` // qorechaind home holding the operator key + pqc/<key>.dilithium; empty = ~/.qorechaind
 	KeyringBackend string `toml:"keyring_backend"` // qorechaind keyring backend (defaults to the top-level keyring_backend)

@@ -297,3 +297,53 @@ func TestFreeFailuresAreRetriedInsideTheGracePeriod(t *testing.T) {
 		}
 	}
 }
+
+// Governance can change the interval while nodes run. The node follows the
+// chain's value, not the one written in config.toml when it was set up.
+func TestThePacerFollowsTheChainsInterval(t *testing.T) {
+	p := newHeartbeatPacer(1000, time.Minute)
+	now := time.Unix(1_700_000_000, 0)
+	if !p.setInterval("2000") || p.intervalBlocks != 2000 {
+		t.Fatalf("interval %d after the chain said 2000", p.intervalBlocks)
+	}
+	if due, _ := p.due(6500, "5000", now); due {
+		t.Fatal("due after 1500 blocks with a chain interval of 2000")
+	}
+	if due, _ := p.due(7000, "5000", now); !due {
+		t.Fatal("not due after 2000 blocks")
+	}
+	if p.setInterval("2000") {
+		t.Error("an unchanged interval reported as a change")
+	}
+	for _, bad := range []string{"", "junk", "0", "-1", "99", "1000000000"} {
+		if p.setInterval(bad) || p.intervalBlocks != 2000 {
+			t.Errorf("interval %q was believed (now %d)", bad, p.intervalBlocks)
+		}
+	}
+	if !p.setInterval("1000") || p.intervalBlocks != 1000 {
+		t.Error("a lower interval was not followed")
+	}
+}
+
+// The interval is read at start, every few minutes, and at once when the chain
+// calls a heartbeat too early; an endpoint that does not answer keeps the last
+// value and is asked again at the next check.
+func TestWhenTheIntervalIsRead(t *testing.T) {
+	p := newHeartbeatPacer(1000, time.Minute)
+	now := time.Unix(1_700_000_000, 0)
+	if !p.intervalStale(now) {
+		t.Fatal("not read at start")
+	}
+	p.intervalRead(now)
+	if p.intervalStale(now.Add(time.Minute)) {
+		t.Fatal("read again a minute later")
+	}
+	if !p.intervalStale(now.Add(intervalRefresh)) {
+		t.Fatal("not read again after the refresh time")
+	}
+	p.intervalRead(now)
+	p.refusedEarly(errors.New("simulation refused, not broadcast: heartbeat submitted too early"))
+	if !p.intervalStale(now) {
+		t.Fatal("not read again after a too-early refusal")
+	}
+}

@@ -28,6 +28,11 @@ const (
 	// network and changes. Waiting this little per missing block lands before
 	// the due height, and the next, shorter wait closes the rest.
 	heartbeatBlockPace = 800 * time.Millisecond
+	// maxHeartbeatIntervalBlocks is the largest chain interval believed: an
+	// endpoint naming an absurd one would otherwise silence the node.
+	maxHeartbeatIntervalBlocks = 100000
+	// intervalRefresh is how often the chain's interval is read again.
+	intervalRefresh = 5 * time.Minute
 	// maxEarlyRetries is how often a heartbeat the simulation calls too early
 	// is retried at once before the node goes back to the check interval.
 	maxEarlyRetries = 10
@@ -49,6 +54,7 @@ type heartbeatPacer struct {
 	keepPrevious  bool      // the chain counts the interval from previous
 	failures      int       // consecutive failed submissions
 	early         int       // consecutive "too early" refusals retried at once
+	intervalAt    time.Time // when the chain's interval was last read; zero: read it now
 	notBefore     time.Time // no submission before this time (backoff)
 }
 
@@ -117,6 +123,7 @@ func (p *heartbeatPacer) refusedEarly(err error) (time.Duration, bool) {
 	if !strings.Contains(err.Error(), "simulation refused") || !chaintx.TooEarly(err) {
 		return 0, false
 	}
+	p.intervalAt = time.Time{} // the chain's interval may have changed
 	if p.previous > p.lastSubmitted {
 		p.lastSubmitted, p.keepPrevious = p.previous, true
 	}
@@ -125,6 +132,27 @@ func (p *heartbeatPacer) refusedEarly(err error) (time.Duration, bool) {
 	}
 	p.early++
 	return heartbeatPoll, true
+}
+
+// intervalStale reports whether the chain's interval should be read again.
+func (p *heartbeatPacer) intervalStale(now time.Time) bool {
+	return p.intervalAt.IsZero() || now.Sub(p.intervalAt) >= intervalRefresh
+}
+
+// intervalRead records that the chain answered with its interval.
+func (p *heartbeatPacer) intervalRead(now time.Time) { p.intervalAt = now }
+
+// setInterval paces by the chain's heartbeat_interval and reports whether that
+// is a change. Governance can change it at any time; interval_blocks in the
+// config only serves until the chain has been asked. A value that cannot be
+// right is ignored.
+func (p *heartbeatPacer) setInterval(blocks string) bool {
+	v, err := strconv.ParseInt(blocks, 10, 64)
+	if err != nil || v < minHeartbeatIntervalBlocks || v > maxHeartbeatIntervalBlocks || v == p.intervalBlocks {
+		return false
+	}
+	p.intervalBlocks = v
+	return true
 }
 
 // nearSynced is the height to pace by: the one the endpoints report, when it
