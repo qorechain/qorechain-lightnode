@@ -1,0 +1,7 @@
+{
+  "network": "testnet",
+  "chainId": "qorechain-diana",
+  "version": "3.3.0",
+  "minCompatible": "3.3.0",
+  "notes": "test vector only, not a real release"
+}
