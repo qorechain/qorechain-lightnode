@@ -17,22 +17,28 @@ import (
 )
 
 // keyErrorHint turns the chain's refusals of a post-quantum key message into
-// what the operator should do. Every one of them comes back from simulation,
-// before anything is broadcast, so no fee is spent.
+// what the operator should do, and says whether a fee was spent: a refusal at
+// simulation or at the mempool costs nothing, a failure inside a block is
+// charged its fee. Key messages are simulated first, so the block case is
+// rare, but the text never claims a fee was not spent when it was.
 func keyErrorHint(err error) error {
 	if err == nil {
 		return nil
 	}
 	s := err.Error()
+	fee := "Nothing was included in a block and no fee was spent."
+	if strings.Contains(s, "failed in the block") {
+		fee = "The transaction was included in a block, so its fee was charged."
+	}
 	switch {
 	case strings.Contains(s, "proof of possession") || strings.Contains(s, "code 231"):
-		return fmt.Errorf("%w\n\nThe chain could not check that this node holds the key (proof of possession). "+
-			"Nothing was broadcast and no fee was spent. Update to the latest %s and run `%s register` again; "+
-			"if it still fails, create a fresh node key with `%s keys create`", err, Binary, Binary, Binary)
+		return fmt.Errorf("%w\n\nThe chain could not check that this node holds the key (proof of possession). %s "+
+			"Update to the latest %s and run `%s register` again; if it still fails, create a fresh node key with `%s keys create`",
+			err, fee, Binary, Binary, Binary)
 	case strings.Contains(s, "no post-quantum protection") || strings.Contains(s, "code 230"):
-		return fmt.Errorf("%w\n\nThe chain refuses this post-quantum key. Create a new node key with `%s keys create`", err, Binary)
+		return fmt.Errorf("%w\n\nThe chain refuses this post-quantum key. %s Create a new node key with `%s keys create`", err, fee, Binary)
 	case strings.Contains(s, "used by this account before") || strings.Contains(s, "code 232"):
-		return fmt.Errorf("%w\n\nThe account used this key before and the chain does not take it back. Create a new node key with `%s keys create`", err, Binary)
+		return fmt.Errorf("%w\n\nThe account used this key before and the chain does not take it back. %s Create a new node key with `%s keys create`", err, fee, Binary)
 	}
 	return err
 }
