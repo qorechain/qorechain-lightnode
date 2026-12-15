@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/qorechain/qorechain-lightnode/internal/chaintx"
 )
 
 const (
@@ -113,8 +115,7 @@ func (p *heartbeatPacer) nextCheck(h int64, lastHeartbeat string) time.Duration 
 // counts from the node's previous heartbeat again. Otherwise the endpoint that
 // simulates is usually a block behind, which a few quick tries get past.
 func (p *heartbeatPacer) refusedEarly(err error) (time.Duration, bool) {
-	s := err.Error()
-	if !strings.Contains(s, "simulation refused") || !strings.Contains(s, "too early") {
+	if !strings.Contains(err.Error(), "simulation refused") || !chaintx.TooEarly(err) {
 		return 0, false
 	}
 	if p.previous > p.lastSubmitted {

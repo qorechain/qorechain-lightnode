@@ -571,7 +571,7 @@ const firstHeartbeatGas = 200000
 // firstHeartbeatNote explains why `register` ends without a heartbeat. The
 // node is registered either way.
 func firstHeartbeatNote(err error) string {
-	if strings.Contains(err.Error(), "too early") {
+	if chaintx.TooEarly(err) {
 		return fmt.Sprintf("The node is registered. Its heartbeat is not due yet: the chain takes one only after the full interval "+
 			"since this account's previous one. Run `%s start` and keep it running: it sends the heartbeat as soon as it is due, "+
 			"and rewards begin with it.", Binary)

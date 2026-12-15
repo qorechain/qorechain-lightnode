@@ -31,17 +31,24 @@ func keyErrorHint(err error) error {
 	if strings.Contains(s, "failed in the block") {
 		fee = "The transaction was included in a block, so its fee was charged."
 	}
+	// The module's code decides where the chain gives one, the words otherwise.
+	is := func(code uint32, words string) bool {
+		if cs, c, ok := chaintx.ChainCode(err); ok {
+			return cs == "pqc" && c == code
+		}
+		return strings.Contains(s, words) || strings.Contains(s, fmt.Sprintf("code %d", code))
+	}
 	switch {
-	case strings.Contains(s, "proof of possession") || strings.Contains(s, "code 231"):
+	case is(231, "proof of possession"):
 		return fmt.Errorf("%w\n\nThe chain could not check that this node holds the key (proof of possession). %s "+
 			"Update to the latest %s and run `%s register` again; if it still fails, create a fresh node key with `%s keys create`",
 			err, fee, Binary, Binary, Binary)
-	case strings.Contains(s, "no post-quantum protection") || strings.Contains(s, "code 230"):
+	case is(230, "no post-quantum protection"):
 		return fmt.Errorf("%w\n\nThe chain refuses this post-quantum key. %s Create a new node key with `%s keys create`", err, fee, Binary)
-	case strings.Contains(s, "already registered for another account") || strings.Contains(s, "code 417"):
+	case is(417, "already registered for another account"):
 		return fmt.Errorf("%w\n\nThis post-quantum key is already used by another account, and a key can belong to only one. %s "+
 			"Generate a new node key with `%s keys create <name>`, set key_name to it, and run `%s register` again", err, fee, Binary, Binary)
-	case strings.Contains(s, "used by this account before") || strings.Contains(s, "code 232"):
+	case is(232, "used by this account before"):
 		return fmt.Errorf("%w\n\nThe account used this key before and the chain does not take it back. %s Create a new node key with `%s keys create`", err, fee, Binary)
 	}
 	return err

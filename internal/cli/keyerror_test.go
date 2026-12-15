@@ -2,8 +2,11 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/qorechain/qorechain-lightnode/internal/chaintx"
 )
 
 // A refusal at simulation spent nothing; a failure in a block was charged.
@@ -41,6 +44,24 @@ func TestKeyErrorHintKeyInUse(t *testing.T) {
 		got := keyErrorHint(errors.New(s)).Error()
 		if !strings.Contains(got, "already used by another account") || !strings.Contains(got, "keys create") || !strings.Contains(got, "no fee was spent") {
 			t.Errorf("%q: %s", s, got)
+		}
+	}
+}
+
+// The refusal is recognised by the module's code even if its words change or
+// are cut off, and not by the same number from another module.
+func TestKeyErrorHintReadsTheChainCode(t *testing.T) {
+	for code, want := range map[uint32]string{
+		230: "refuses this post-quantum key", 231: "could not check that this node holds the key",
+		232: "used this key before", 417: "already used by another account",
+	} {
+		err := fmt.Errorf("simulation refused, not broadcast: %w", chaintx.NewRefusal("pqc", code, "reworded"))
+		if got := keyErrorHint(err).Error(); !strings.Contains(got, want) {
+			t.Errorf("pqc %d: %s", code, got)
+		}
+		err = fmt.Errorf("simulation refused, not broadcast: %w", chaintx.NewRefusal("bank", code, "reworded"))
+		if got := keyErrorHint(err).Error(); got != err.Error() {
+			t.Errorf("bank %d explained as a key refusal: %s", code, got)
 		}
 	}
 }

@@ -367,7 +367,63 @@ func (s *Signer) awaitInclusion(ctx context.Context, hash string) (Result, error
 
 type httpError struct {
 	status int
-	body   string
+	body   string // cut for display
+
+	// The refusing module's codespace and code; codespace is empty when the
+	// answer has none.
+	codespace string
+	code      uint32
+}
+
+// newHTTPError reads the chain's code out of the whole body before cutting it.
+// The outer "code" is a gRPC status (2 for every refused message); the
+// module's own code is in details.
+func newHTTPError(status int, body []byte) *httpError {
+	e := &httpError{status: status, body: truncate(string(body), 300)}
+	var b struct {
+		Details []struct {
+			Codespace string `json:"codespace"`
+			Code      uint32 `json:"code"`
+		} `json:"details"`
+	}
+	if json.Unmarshal(body, &b) == nil {
+		for _, d := range b.Details {
+			if d.Codespace != "" && d.Code != 0 {
+				e.codespace, e.code = d.Codespace, d.Code
+				break
+			}
+		}
+	}
+	return e
+}
+
+// NewRefusal is the error of a transaction a module refused, as a simulation
+// reports it.
+func NewRefusal(codespace string, code uint32, msg string) error {
+	return &httpError{status: http.StatusInternalServerError, body: msg, codespace: codespace, code: code}
+}
+
+// ChainCode returns the codespace and code with which the chain refused a
+// transaction, when err carries them.
+func ChainCode(err error) (codespace string, code uint32, ok bool) {
+	var e *httpError
+	if errors.As(err, &e) && e.codespace != "" {
+		return e.codespace, e.code, true
+	}
+	return "", 0, false
+}
+
+// TooEarly reports whether the chain refused a heartbeat because the interval
+// since the previous one has not passed. The code decides where the chain
+// gives one, the words otherwise.
+func TooEarly(err error) bool {
+	if err == nil {
+		return false
+	}
+	if cs, code, ok := ChainCode(err); ok {
+		return cs == "lightnode" && code == 9
+	}
+	return strings.Contains(err.Error(), "too early")
 }
 
 func (e *httpError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.status, e.body) }
@@ -400,7 +456,7 @@ func (s *Signer) do(req *http.Request, out interface{}) error {
 		return err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return &httpError{status: resp.StatusCode, body: truncate(string(b), 300)}
+		return newHTTPError(resp.StatusCode, b)
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.UseNumber()

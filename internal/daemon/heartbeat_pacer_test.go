@@ -3,9 +3,12 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/qorechain/qorechain-lightnode/internal/chaintx"
 )
 
 func TestHeartbeatRefusesAnUnreadableLastHeartbeat(t *testing.T) {
@@ -244,5 +247,23 @@ func TestTheTipIsBelievedOnlyNearTheSyncedHeight(t *testing.T) {
 		if got := nearSynced(c.synced, c.reported); got != c.want {
 			t.Errorf("synced %d, reported %d: %d, want %d", c.synced, c.reported, got, c.want)
 		}
+	}
+}
+
+// The codespace and code decide when the chain gives them; the words are the
+// fallback.
+func TestTooEarlyIsReadFromTheChainCode(t *testing.T) {
+	refused := func(codespace string, code uint32, msg string) error {
+		return fmt.Errorf("simulation refused, not broadcast: %w", chaintx.NewRefusal(codespace, code, msg))
+	}
+	p := newHeartbeatPacer(1000, time.Minute)
+	if _, ok := p.refusedEarly(refused("lightnode", 9, "reworded")); !ok {
+		t.Error("lightnode code 9 not recognised")
+	}
+	if _, ok := p.refusedEarly(refused("sdk", 9, "unknown address")); ok {
+		t.Error("code 9 of another module taken for too early")
+	}
+	if _, ok := p.refusedEarly(refused("lightnode", 4, "node not registered, not too early")); ok {
+		t.Error("the words won over another lightnode code")
 	}
 }
