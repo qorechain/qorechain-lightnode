@@ -132,3 +132,24 @@ func uvarint(b []byte) (uint64, int) {
 	}
 	return 0, 0
 }
+
+// Every key the node derives for a new registration or a rotation is bound
+// to the account: the same words never give two accounts the same key.
+func TestDerivedKeysAreBoundToTheAccount(t *testing.T) {
+	a, err := PQCKeysFromMnemonic("qor1zqrl0sfczlu69jesn322c6elpy2tdw739xxmsw", rawVectorPhrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := PQCKeysFromMnemonic("qor1rpmztwm84k56e0v4juee8snfqsv0z97glc2n7k", rawVectorPhrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range a {
+		if a[i].Derivation == DerivationLegacy {
+			continue // never registered or rotated to; only recognised when already on the account
+		}
+		if hashHex(a[i].Pub) == hashHex(b[i].Pub) {
+			t.Errorf("%s key is the same for two accounts", a[i].Derivation)
+		}
+	}
+}
