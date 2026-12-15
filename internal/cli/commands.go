@@ -455,7 +455,7 @@ func registerCmd() *cobra.Command {
 			fmt.Printf("     qorechaind tx pqc cosign register.json --from operator --pqc-key %s --chain-id %s %s\n", info.Name, cfg.ChainID, node)
 			fmt.Println()
 			fmt.Println("\"operator\" is the qorechaind key name holding " + cfg.OperatorAddress + "; adjust if yours differs.")
-			fmt.Println("Once the registration is in a block, `" + Binary + " start` heartbeats on its own through qorechaind.")
+			fmt.Println("Once the registration is in a block, `" + Binary + " start` heartbeats on its own through qorechaind. Rewards begin with the first heartbeat.")
 			return nil
 		},
 	}
