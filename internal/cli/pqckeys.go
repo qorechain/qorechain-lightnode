@@ -38,6 +38,9 @@ func keyErrorHint(err error) error {
 			err, fee, Binary, Binary, Binary)
 	case strings.Contains(s, "no post-quantum protection") || strings.Contains(s, "code 230"):
 		return fmt.Errorf("%w\n\nThe chain refuses this post-quantum key. %s Create a new node key with `%s keys create`", err, fee, Binary)
+	case strings.Contains(s, "already registered for another account") || strings.Contains(s, "code 417"):
+		return fmt.Errorf("%w\n\nThis post-quantum key is already used by another account, and a key can belong to only one. %s "+
+			"Generate a new node key with `%s keys create <name>`, set key_name to it, and run `%s register` again", err, fee, Binary, Binary)
 	case strings.Contains(s, "used by this account before") || strings.Contains(s, "code 232"):
 		return fmt.Errorf("%w\n\nThe account used this key before and the chain does not take it back. %s Create a new node key with `%s keys create`", err, fee, Binary)
 	}

@@ -30,3 +30,17 @@ func TestKeyErrorHintFeeWording(t *testing.T) {
 		}
 	}
 }
+
+// pqc code 417 (pqc-key-unique-index, v3.3.0): the key belongs to another
+// account. Refused in CheckTx and simulation, so no fee.
+func TestKeyErrorHintKeyInUse(t *testing.T) {
+	for _, s := range []string{
+		"simulation refused, not broadcast: HTTP 500: {\"code\":417,\"message\":\"post-quantum public key already registered for another account\"}",
+		"rejected by the chain: code 417: post-quantum public key already registered for another account",
+	} {
+		got := keyErrorHint(errors.New(s)).Error()
+		if !strings.Contains(got, "already used by another account") || !strings.Contains(got, "keys create") || !strings.Contains(got, "no fee was spent") {
+			t.Errorf("%q: %s", s, got)
+		}
+	}
+}
