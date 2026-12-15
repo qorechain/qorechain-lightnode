@@ -98,6 +98,9 @@ type txResult struct {
 	TxHash string `json:"txhash"`
 	Code   int    `json:"code"`
 	RawLog string `json:"raw_log"`
+
+	// Height is the block the transaction is in; 0 when the signer does not say.
+	Height int64 `json:"-"`
 }
 
 // Submit builds, cosigns and broadcasts one light-node message. txArgs is the

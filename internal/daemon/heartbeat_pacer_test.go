@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -116,5 +118,107 @@ func TestTheFirstCheckRunsAsSoonAsTheNodeIsSynced(t *testing.T) {
 	cancel()
 	if awaitHeight(ctx, func() int64 { return 0 }, time.Millisecond) {
 		t.Fatal("reported synced after the context ended")
+	}
+}
+
+// Uptime is heartbeats sent over heartbeats expected, and the chain refuses a
+// heartbeat before the interval has passed, so every block a heartbeat is late
+// is lost for good. On a simulated chain the node must send within a few
+// blocks of the due height, never before it, without polling all the time.
+func TestHeartbeatsKeepToTheDueHeight(t *testing.T) {
+	for _, blockTime := range []time.Duration{1100 * time.Millisecond, 1500 * time.Millisecond, 3 * time.Second, 6 * time.Second} {
+		p := newHeartbeatPacer(1000, time.Minute)
+		genesis := time.Unix(1_700_000_000, 0)
+		now := genesis.Add(5000 * blockTime)
+		tip := func() int64 { return int64(now.Sub(genesis) / blockTime) }
+		last, beats, checks := int64(4600), 0, 0
+		for beats < 5 {
+			checks++
+			h := tip()
+			rec := strconv.FormatInt(last, 10)
+			due, err := p.due(h, rec, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !due {
+				now = now.Add(p.nextCheck(h, rec))
+				continue
+			}
+			if h-last < 1000 {
+				t.Fatalf("block time %s: sent %d blocks after the last one, the chain refuses it", blockTime, h-last)
+			}
+			if late := h - last - 1000; late > 1 {
+				t.Errorf("block time %s: sent %d blocks after the due height", blockTime, late)
+			}
+			last = h + 1 // in the next block, which Submit waits for
+			now = now.Add(blockTime)
+			p.submitted(last)
+			beats++
+		}
+		// The plain 60s check alone needs 1000 blocks' worth of minutes.
+		if max := 5 * (int(1000*blockTime/time.Minute) + 25); checks > max {
+			t.Errorf("block time %s: %d checks for 5 heartbeats, want at most %d", blockTime, checks, max)
+		}
+	}
+}
+
+func TestNextCheckStaysWithinItsBounds(t *testing.T) {
+	p := newHeartbeatPacer(1000, time.Minute)
+	for _, c := range []struct {
+		h    int64
+		last string
+		want time.Duration
+	}{
+		{1000, "900", time.Minute},   // far from due: the configured check
+		{1899, "900", heartbeatPoll}, // one block left
+		{1950, "900", time.Minute},   // due already but held back: no fast polling
+		{1000, "junk", time.Minute},  // unreadable record
+		{1000, "2000", time.Minute},  // above the synced height
+	} {
+		if got := p.nextCheck(c.h, c.last); got != c.want {
+			t.Errorf("h=%d last=%s: next check in %s, want %s", c.h, c.last, got, c.want)
+		}
+	}
+}
+
+// The endpoint that simulates can be a block behind the one that reported the
+// tip. That refusal costs nothing and clears with the next block, so it is
+// retried at once, but not for ever: past a few tries it backs off like any
+// other failure (interval_blocks below the chain's own interval).
+func TestTooEarlyIsRetriedBrieflyThenBacksOff(t *testing.T) {
+	p := newHeartbeatPacer(1000, time.Minute)
+	sim := errors.New(`simulation refused, not broadcast: HTTP 400: {"code":9,"message":"heartbeat submitted too early"}`)
+	for i := 0; i < maxEarlyRetries; i++ {
+		if !p.retryEarly(sim) {
+			t.Fatalf("try %d not retried", i+1)
+		}
+	}
+	if p.retryEarly(sim) {
+		t.Fatal("still retrying at once after the limit")
+	}
+	p.submitted(5000)
+	if !p.retryEarly(sim) {
+		t.Fatal("a success did not clear the count")
+	}
+	for _, e := range []string{
+		"failed in the block: code 9: heartbeat submitted too early", // cost a fee
+		"simulation refused, not broadcast: insufficient funds",
+	} {
+		if p.retryEarly(errors.New(e)) {
+			t.Errorf("retried at once: %s", e)
+		}
+	}
+}
+
+// The tip is used only close above the verified height: an endpoint naming a
+// far one must not make a heartbeat look due.
+func TestTheTipIsBelievedOnlyNearTheSyncedHeight(t *testing.T) {
+	for _, c := range []struct{ synced, reported, want int64 }{
+		{1000, 1003, 1003}, {1000, 1000 + maxAheadOfSynced, 1000 + maxAheadOfSynced},
+		{1000, 1001 + maxAheadOfSynced, 1000}, {1000, 990, 1000}, {1000, 0, 1000}, {1000, -5, 1000},
+	} {
+		if got := nearSynced(c.synced, c.reported); got != c.want {
+			t.Errorf("synced %d, reported %d: %d, want %d", c.synced, c.reported, got, c.want)
+		}
 	}
 }

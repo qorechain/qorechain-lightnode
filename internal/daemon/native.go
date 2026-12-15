@@ -131,7 +131,7 @@ func (n *nativeSubmitter) Submit(ctx context.Context, _, _ string, txArgs ...str
 	kind := strings.Join(txArgs, " ")
 	r, err := n.s.Submit(ctx, n.limitFor(kind), msg)
 	n.record(kind, r)
-	return txResult{TxHash: r.TxHash, Code: int(r.Code), RawLog: r.RawLog}, err
+	return txResult{TxHash: r.TxHash, Code: int(r.Code), RawLog: r.RawLog, Height: r.Height}, err
 }
 
 func gasFromConfig(cfg config.Config) uint64 {

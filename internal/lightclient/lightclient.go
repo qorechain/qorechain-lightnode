@@ -214,6 +214,12 @@ func (lc *LightClient) LatestHeight() int64 {
 	return dbMax
 }
 
+// Tip asks the endpoints for the chain tip now: the lowest height among those
+// that answer. Unlike LatestHeight it is not corroborated by a header.
+func (lc *LightClient) Tip(ctx context.Context) (int64, error) {
+	return lc.cc.tip(ctx)
+}
+
 // IsSyncing returns whether the client is actively syncing.
 func (lc *LightClient) IsSyncing() bool {
 	lc.mu.RLock()

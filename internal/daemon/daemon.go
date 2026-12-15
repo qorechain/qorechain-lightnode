@@ -392,9 +392,6 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 	}
 	check, intervalBlocks = pacer.check, pacer.intervalBlocks
 
-	ticker := time.NewTicker(check)
-	defer ticker.Stop()
-
 	var lastState string // last reason logged, so a steady state is not repeated every tick
 	report := func(state, msg string, args ...any) {
 		if state == lastState {
@@ -404,29 +401,35 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		d.logger.Warn(msg, args...)
 	}
 
-	tick := func() {
+	// tick sends the heartbeat if it is due and returns how long to wait
+	// before the next check.
+	tick := func() time.Duration {
 		h := d.lc.LatestHeight()
 		if h == 0 {
-			return
+			return check
+		}
+		// The synced height trails the chain by a few blocks; pace by the tip.
+		if tip, err := d.lc.Tip(ctx); err == nil {
+			h = nearSynced(h, tip)
 		}
 		registered, node, err := d.chain.LightNodeRegistration(ctx, d.cfg.OperatorAddress)
 		if err != nil {
 			report("query-error", "heartbeat: cannot read the node record", "error", err)
-			return
+			return minHeartbeatCheck // usually a passing timeout; do not lose a whole check to it
 		}
 		if !registered {
 			lic, err := d.chain.LicenseCheck(ctx, d.cfg.OperatorAddress, client.FeatureLightNodeOperator)
 			if err != nil {
 				report("licence-error", "heartbeat: cannot check the licence", "error", err)
-				return
+				return check
 			}
 			if blocked, msg := LicenceGate(d.cfg.ChainID, d.cfg.OperatorAddress, lic); blocked {
 				report("no-licence", "node not registered: "+msg)
-				return
+				return check
 			}
 			report("unregistered", "node not registered: licence is active, run `register`",
 				"operator", d.cfg.OperatorAddress)
-			return
+			return check
 		}
 		lastState = ""
 
@@ -434,23 +437,28 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		due, err := pacer.due(h, node.LightNode.LastHeartbeat, time.Now())
 		if err != nil {
 			report("bad-record", "heartbeat: not submitting, the node record cannot be trusted", "error", err)
-			return
+			return check
 		}
 		if !due {
-			return
+			return pacer.nextCheck(h, node.LightNode.LastHeartbeat)
 		}
 		res, err := d.signer.Submit(ctx, d.heartbeatKey(), d.cfg.KeyName, "lightnode", "heartbeat")
 		if err != nil {
+			if pacer.retryEarly(err) {
+				return heartbeatPoll
+			}
 			wait := pacer.failed(time.Now())
 			d.logger.Warn("heartbeat failed", "error", err, "next_attempt_in", wait)
 			if strings.Contains(err.Error(), "insufficient funds") {
 				d.checkFeeBalance(ctx, intervalBlocks)
 			}
-			return
+			return check
 		}
+		h = nearSynced(h, res.Height) // the block it is in, when the signer says
 		pacer.submitted(h)
 		d.logger.Info("heartbeat in a block", "tx_hash", res.TxHash, "height", h)
 		d.checkFeeBalance(ctx, intervalBlocks)
+		return check
 	}
 
 	// A node earns nothing before its first heartbeat: check as soon as the
@@ -458,13 +466,14 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 	if !awaitHeight(ctx, d.lc.LatestHeight, 2*time.Second) {
 		return
 	}
-	tick()
+	timer := time.NewTimer(tick())
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			tick()
+		case <-timer.C:
+			timer.Reset(tick())
 		}
 	}
 }
