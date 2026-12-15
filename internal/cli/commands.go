@@ -21,6 +21,7 @@ import (
 	"github.com/qorechain/qorechain-lightnode/internal/config"
 	"github.com/qorechain/qorechain-lightnode/internal/daemon"
 	"github.com/qorechain/qorechain-lightnode/internal/keyring"
+	"github.com/qorechain/qorechain-lightnode/internal/pqc"
 )
 
 // statusCmd prints node and light client status.
@@ -497,6 +498,9 @@ func registerNative(ctx context.Context, s *chaintx.Signer, nodePub []byte, node
 	case found:
 		fmt.Println("  post-quantum key       already registered")
 	default:
+		if pqc.HasWeakKeyStructure(nodePub) {
+			return errors.New(pqc.WeakKeyMessage)
+		}
 		pop, err := s.SupportsProofOfPossession(ctx)
 		if err != nil {
 			return err
@@ -505,7 +509,7 @@ func registerNative(ctx context.Context, s *chaintx.Signer, nodePub []byte, node
 		if err != nil {
 			return err
 		}
-		// Simulated first: a refused key (proof, reuse) costs no fee.
+		// Simulated first: a refused key (proof, structure, reuse) costs no fee.
 		s.SimulateFirst = true
 		r, err := s.SubmitClassical(ctx, 400000, msg)
 		s.SimulateFirst = false

@@ -42,11 +42,18 @@ var signCtx []byte
 // DilithiumKeygen generates a new ML-DSA-87 keypair, returning both halves in
 // their packed FIPS-204 encoding.
 func DilithiumKeygen() (pubkey []byte, privkey []byte, err error) {
-	pk, sk, err := mldsa87.GenerateKey(rand.Reader)
-	if err != nil {
-		return nil, nil, fmt.Errorf("dilithium keygen: %w", err)
+	// A key the chain's key structure rule refuses is never handed out. The
+	// chance of drawing one is below 2^-385, so the loop is a guard, not a cost.
+	for i := 0; i < 8; i++ {
+		pk, sk, err := mldsa87.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, nil, fmt.Errorf("dilithium keygen: %w", err)
+		}
+		if !HasWeakKeyStructure(pk.Bytes()) {
+			return pk.Bytes(), sk.Bytes(), nil
+		}
 	}
-	return pk.Bytes(), sk.Bytes(), nil
+	return nil, nil, fmt.Errorf("dilithium keygen: the random source keeps producing refused keys")
 }
 
 // DilithiumPublicKey derives the packed public key from a packed private key.

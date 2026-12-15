@@ -14,6 +14,7 @@ import (
 	"github.com/qorechain/qorechain-lightnode/internal/client"
 	"github.com/qorechain/qorechain-lightnode/internal/config"
 	"github.com/qorechain/qorechain-lightnode/internal/keyring"
+	"github.com/qorechain/qorechain-lightnode/internal/pqc"
 )
 
 // keyErrorHint turns the chain's refusals of a post-quantum key message into
@@ -47,6 +48,9 @@ func keyErrorHint(err error) error {
 // canonical key derived from its words. It simulates first, so a refusal
 // costs nothing.
 func rotateToCanonical(ctx context.Context, lcd, chainID string, op chaintx.OperatorKey, old, canonical chaintx.PQCKey) (chaintx.Result, error) {
+	if pqc.HasWeakKeyStructure(canonical.Pub) {
+		return chaintx.Result{}, errors.New(pqc.WeakKeyMessage)
+	}
 	msg, err := chaintx.MsgRotatePQCKeyTo(chainID, op.Address(), old, canonical)
 	if err != nil {
 		return chaintx.Result{}, err
