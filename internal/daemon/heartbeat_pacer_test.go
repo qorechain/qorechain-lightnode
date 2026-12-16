@@ -237,6 +237,28 @@ func TestANewRegistrationRefusedAsEarlyWaitsForTheOldInterval(t *testing.T) {
 	}
 }
 
+// A chain that reports the last heartbeat of an earlier registration says when
+// the next one is due: the node waits for that height and sends nothing early,
+// whether or not it sent that heartbeat itself (a restart forgets it).
+func TestACarriedHeartbeatIsPacedFromItsHeight(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	for _, sentHere := range []bool{false, true} {
+		p := newHeartbeatPacer(1000, time.Minute)
+		if sentHere {
+			p.submitted(5000)
+		}
+		for _, h := range []int64{5201, 5999} {
+			p.registeredAt("5200", h)
+			if due, err := p.due(h, "5000", now); due || err != nil {
+				t.Fatalf("sentHere=%v height %d: due=%v err=%v, want to wait", sentHere, h, due, err)
+			}
+		}
+		if due, _ := p.due(6000, "5000", now); !due {
+			t.Fatalf("sentHere=%v: not due at 6000", sentHere)
+		}
+	}
+}
+
 // The tip is used only close above the verified height: an endpoint naming a
 // far one must not make a heartbeat look due.
 func TestTheTipIsBelievedOnlyNearTheSyncedHeight(t *testing.T) {

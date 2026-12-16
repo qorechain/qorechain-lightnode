@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/qorechain/qorechain-lightnode/internal/client"
 	"io"
 	"math/big"
 	"net/http"
@@ -105,13 +106,45 @@ func TestARefusedFirstHeartbeatDoesNotFailTheRegistration(t *testing.T) {
 }
 
 func TestStatusSaysRewardsBeginWithTheFirstHeartbeat(t *testing.T) {
+	p := client.LightNodeParamsResponse{HeartbeatInterval: "1000", MinUptimeForRewards: "0.800000000000000000"}
 	for _, last := range []string{"", "0"} {
-		if got := registrationLine("active", last); !strings.Contains(got, "no heartbeat yet") || !strings.Contains(got, "rewards begin with the first heartbeat") {
+		got := registrationLine(client.LightNodeView{Status: "active", LastHeartbeat: last, Uptime: "0.000000000000000000"}, p)
+		if !strings.Contains(got, "no heartbeat yet") || !strings.Contains(got, "rewards begin with the first heartbeat") {
 			t.Errorf("last_heartbeat %q: %s", last, got)
 		}
 	}
-	if got := registrationLine("active", "11922902"); got != "active, last heartbeat at height 11922902" {
-		t.Errorf("a node with heartbeats: %s", got)
+	for _, c := range []struct {
+		name string
+		node client.LightNodeView
+		p    client.LightNodeParamsResponse
+		want string
+	}{
+		{"a chain without the uptime window", client.LightNodeView{LastHeartbeat: "11922902"}, p,
+			"active, last heartbeat at height 11922902"},
+		{"a chain with it", client.LightNodeView{LastHeartbeat: "11922902", Uptime: "0.975600000000000000"}, p,
+			"active, last heartbeat at height 11922902, uptime 97.5% (rewards need 80%)"},
+		{"just under the limit", client.LightNodeView{LastHeartbeat: "5000", Uptime: "0.799999999999999999"}, p,
+			"active, last heartbeat at height 5000, uptime 79.9% (rewards need 80%)"},
+		{"params not read", client.LightNodeView{LastHeartbeat: "5000", Uptime: "1.000000000000000000"}, client.LightNodeParamsResponse{},
+			"active, last heartbeat at height 5000, uptime 100%"},
+		// Registered in the block of its last heartbeat: the heights are equal.
+		{"carried", client.LightNodeView{LastHeartbeat: "5000", RegisteredAt: "5000", HeartbeatCarried: true, Uptime: "0.000000000000000000"}, p,
+			"active, no heartbeat in this registration yet: rewards begin with the next one, accepted from height 6000 (run: " + Binary + " start)"},
+		{"carried, params not read", client.LightNodeView{LastHeartbeat: "5000", HeartbeatCarried: true}, client.LightNodeParamsResponse{},
+			"active, no heartbeat in this registration yet: rewards begin with the next one (run: " + Binary + " start)"},
+	} {
+		c.node.Status = "active"
+		if got := registrationLine(c.node, c.p); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
+		}
+	}
+}
+
+func TestPercentTakesOnlyARatio(t *testing.T) {
+	for _, bad := range []string{"", "-0.5", "1.1", "1e999999999", "NaN", "1/2", ".", "0.5 "} {
+		if got, ok := percent(bad); ok {
+			t.Errorf("percent(%q) = %s, want refused", bad, got)
+		}
 	}
 }
 

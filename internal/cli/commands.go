@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -83,7 +84,7 @@ func statusCmd() *cobra.Command {
 				case !registered:
 					fmt.Fprintf(w, "Registration:\tnot registered (run: %s register)\n", Binary)
 				default:
-					fmt.Fprintf(w, "Registration:\t%s\n", registrationLine(node.LightNode.Status, node.LightNode.LastHeartbeat))
+					fmt.Fprintf(w, "Registration:\t%s\n", registrationLine(node.LightNode, lightNodeParams(ctx, d.Chain())))
 				}
 			}
 			w.Flush()
@@ -379,7 +380,7 @@ func registerCmd() *cobra.Command {
 				return fmt.Errorf("checking the registration on %s: %w", cfg.RPCAddr, err)
 			} else if registered {
 				fmt.Printf("Already registered: %s is a %s node, status %s.\n",
-					cfg.OperatorAddress, node.LightNode.NodeType, registrationLine(node.LightNode.Status, node.LightNode.LastHeartbeat))
+					cfg.OperatorAddress, node.LightNode.NodeType, registrationLine(node.LightNode, lightNodeParams(ctx, chain)))
 				return nil
 			}
 
@@ -580,13 +581,59 @@ func firstHeartbeatNote(err error) string {
 		"Rewards begin with the first heartbeat. Run `%s start`: it sends one as soon as it is synced.", err, Binary)
 }
 
-// registrationLine describes a registered node. The chain reports height 0
-// until the node's first heartbeat.
-func registrationLine(status, lastHeartbeat string) string {
-	if lastHeartbeat == "" || lastHeartbeat == "0" {
-		return fmt.Sprintf("%s, no heartbeat yet: rewards begin with the first heartbeat (run: %s start)", status, Binary)
+// lightNodeParams reads the chain's light node params for registrationLine;
+// without an answer the line leaves out what depends on them.
+func lightNodeParams(ctx context.Context, chain *client.Client) client.LightNodeParamsResponse {
+	if p, err := chain.LightNodeParams(ctx); err == nil && p != nil {
+		return *p
 	}
-	return fmt.Sprintf("%s, last heartbeat at height %s", status, lastHeartbeat)
+	return client.LightNodeParamsResponse{}
+}
+
+// registrationLine describes a registered node: whether it has sent a
+// heartbeat in this registration, without which it earns nothing, and the
+// uptime its rewards are judged on, when the chain reports it. The chain
+// reports height 0 for a node that never sent one.
+func registrationLine(n client.LightNodeView, p client.LightNodeParamsResponse) string {
+	if n.LastHeartbeat == "" || n.LastHeartbeat == "0" {
+		return fmt.Sprintf("%s, no heartbeat yet: rewards begin with the first heartbeat (run: %s start)", n.Status, Binary)
+	}
+	if n.HeartbeatCarried {
+		from := ""
+		last, e1 := strconv.ParseInt(n.LastHeartbeat, 10, 64)
+		interval, e2 := strconv.ParseInt(p.HeartbeatInterval, 10, 64)
+		if e1 == nil && e2 == nil && interval > 0 {
+			from = fmt.Sprintf(", accepted from height %d", last+interval)
+		}
+		return fmt.Sprintf("%s, no heartbeat in this registration yet: rewards begin with the next one%s (run: %s start)", n.Status, from, Binary)
+	}
+	line := fmt.Sprintf("%s, last heartbeat at height %s", n.Status, n.LastHeartbeat)
+	if up, ok := percent(n.Uptime); ok {
+		line += ", uptime " + up
+		if min, ok := percent(p.MinUptimeForRewards); ok {
+			line += " (rewards need " + min + ")"
+		}
+	}
+	return line
+}
+
+// percent writes one of the chain's ratios as a percentage, rounded down so
+// that a value just under a limit never reads as the limit. Anything but a
+// plain decimal from 0 to 1 is not a ratio.
+func percent(ratio string) (string, bool) {
+	if len(ratio) > 32 || strings.Trim(ratio, "0123456789.") != "" {
+		return "", false
+	}
+	v, ok := new(big.Rat).SetString(ratio)
+	if !ok || v.Cmp(big.NewRat(1, 1)) > 0 {
+		return "", false
+	}
+	v.Mul(v, big.NewRat(1000, 1))
+	tenths := new(big.Int).Quo(v.Num(), v.Denom()).Int64()
+	if tenths%10 == 0 {
+		return fmt.Sprintf("%d%%", tenths/10), true
+	}
+	return fmt.Sprintf("%d.%d%%", tenths/10, tenths%10), true
 }
 
 // validatorsCmd queries and displays bonded validators.

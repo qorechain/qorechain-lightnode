@@ -109,6 +109,18 @@ func (a *API) addHeartbeatAge(ctx context.Context, resp map[string]interface{}) 
 	resp["registered"] = true
 	resp["node_status"] = node.LightNode.Status
 
+	// What the reward gate compares against min_uptime_for_rewards: the chain's
+	// own figure where it reports one, else total over expected.
+	if up, err := strconv.ParseFloat(node.LightNode.Uptime, 64); err == nil && up >= 0 && up <= 1 {
+		resp["uptime"] = up
+	} else {
+		total, e1 := strconv.ParseFloat(node.LightNode.TotalHeartbeats, 64)
+		expected, e2 := strconv.ParseFloat(node.LightNode.ExpectedHeartbeats, 64)
+		if e1 == nil && e2 == nil && expected > 0 {
+			resp["uptime"] = total / expected
+		}
+	}
+
 	last, err := strconv.ParseInt(node.LightNode.LastHeartbeat, 10, 64)
 	if err != nil || last <= 0 {
 		return
@@ -124,6 +136,16 @@ func (a *API) addHeartbeatAge(ctx context.Context, resp map[string]interface{}) 
 	}
 	resp["heartbeat_age_blocks"] = height - last
 
+	// A heartbeat of an earlier registration does not start the deadline: the
+	// chain counts it from this registration until the node beats in it.
+	deadlineFrom := last
+	if node.LightNode.HeartbeatCarried {
+		resp["heartbeat_carried"] = true
+		if at, err := strconv.ParseInt(node.LightNode.RegisteredAt, 10, 64); err == nil && at > last {
+			deadlineFrom = at
+		}
+	}
+
 	// The deadline comes from the chain, not from a constant here, because both
 	// params are governable.
 	if p, err := a.chain.LightNodeParams(ctx); err == nil {
@@ -132,16 +154,8 @@ func (a *API) addHeartbeatAge(ctx context.Context, resp map[string]interface{}) 
 		if e1 == nil && e2 == nil && interval > 0 {
 			resp["heartbeat_interval_blocks"] = interval
 			resp["heartbeat_deadline_blocks"] = interval + grace
-			resp["heartbeat_overdue"] = height-last > interval+grace
+			resp["heartbeat_overdue"] = height-deadlineFrom > interval+grace
 		}
-	}
-
-	// Uptime is total/expected, and it is what the reward gate compares against
-	// min_uptime_for_rewards.
-	total, e1 := strconv.ParseFloat(node.LightNode.TotalHeartbeats, 64)
-	expected, e2 := strconv.ParseFloat(node.LightNode.ExpectedHeartbeats, 64)
-	if e1 == nil && e2 == nil && expected > 0 {
-		resp["uptime"] = total / expected
 	}
 }
 

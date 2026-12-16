@@ -103,6 +103,12 @@ type LightNodeView struct {
 	DelegatedStake           string   `json:"delegated_stake"`
 	AccumulatedRewards       string   `json:"accumulated_rewards"`
 	InitialHeartbeatInterval string   `json:"initial_heartbeat_interval"`
+	// HeartbeatCarried and Uptime come only from a chain that counts uptime
+	// over a rolling window; elsewhere they stay false and empty. Carried:
+	// LastHeartbeat belongs to an earlier registration and this one has sent
+	// none yet. Heights do not tell the two apart, they can be equal.
+	HeartbeatCarried bool   `json:"heartbeat_carried"`
+	Uptime           string `json:"uptime"` // the ratio rewards are judged on
 }
 
 // LightNodeQueryResponse is the answer to /qorechain/lightnode/v1/node/{addr}.

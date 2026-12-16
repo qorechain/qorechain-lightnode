@@ -29,13 +29,16 @@ const (
 // chainStub answers the handful of chain routes the rewards and status
 // handlers touch, in the shapes live mainnet uses.
 func chainStub(t *testing.T) *client.Client {
+	return chainStubNode(t, `"last_heartbeat":"3500000","total_heartbeats":"900","expected_heartbeats":"1000"`)
+}
+
+func chainStubNode(t *testing.T, heartbeat string) *client.Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/qorechain/lightnode/v1/node/" + testOperator:
 			w.Write([]byte(`{"node":{"address":"` + testOperator + `","node_type":"sx",` + //nolint:errcheck
-				`"status":"active","last_heartbeat":"3500000","total_heartbeats":"900",` +
-				`"expected_heartbeats":"1000","accumulated_rewards":"` + feeShareUqor + `"},"found":true}`))
+				`"status":"active",` + heartbeat + `,"accumulated_rewards":"` + feeShareUqor + `"},"found":true}`))
 		case "/cosmos/distribution/v1beta1/delegators/" + testOperator + "/rewards":
 			w.Write([]byte(`{"rewards":[],"total":[{"denom":"uqor","amount":"` + stakingDecCoin + `"}]}`)) //nolint:errcheck
 		case "/status":
@@ -62,7 +65,9 @@ func chainStub(t *testing.T) *client.Client {
 // discardLogger is the logger every test in this package uses.
 func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
-func testAPI(t *testing.T) *API {
+func testAPI(t *testing.T) *API { return testAPIOn(t, chainStub(t)) }
+
+func testAPIOn(t *testing.T, chain *client.Client) *API {
 	t.Helper()
 	logger := discardLogger()
 	store, err := db.Open(t.TempDir())
@@ -71,7 +76,6 @@ func testAPI(t *testing.T) *API {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	chain := chainStub(t)
 	lc, err := lightclient.New(chain, store, logger, nil)
 	if err != nil {
 		t.Fatalf("lightclient.New: %v", err)
@@ -157,5 +161,29 @@ func TestStatusReportsHeartbeatAgeAndUptime(t *testing.T) {
 	// 900 of 1000 expected beats is 0.9, above the 0.8 reward floor.
 	if got["uptime"] != 0.9 {
 		t.Errorf("uptime = %v, want 0.9 (total/expected, the ratio the reward gate uses)", got["uptime"])
+	}
+}
+
+// Where the chain reports the uptime it judges rewards on, that is the figure
+// to show, not the lifetime ratio. A heartbeat carried from an earlier
+// registration does not make the node overdue: its deadline runs from this
+// registration.
+func TestStatusUsesTheChainsUptimeAndRegistration(t *testing.T) {
+	const counts = `"total_heartbeats":"900","expected_heartbeats":"1000",`
+	for _, c := range []struct {
+		name, heartbeat string
+		uptime          float64
+		overdue         bool
+		carried         interface{}
+	}{
+		{"beating", `"registered_at":"3000000","last_heartbeat":"3500000",` + counts + `"heartbeat_carried":false,"uptime":"0.970000000000000000"`, 0.97, false, nil},
+		{"not a ratio", `"registered_at":"3000000","last_heartbeat":"3500000",` + counts + `"uptime":"NaN"`, 0.9, false, nil},
+		{"carried", `"registered_at":"3500100","last_heartbeat":"3400000",` + counts + `"heartbeat_carried":true,"uptime":"0.000000000000000000"`, 0, false, true},
+		{"carried, silent past the deadline", `"registered_at":"3499000","last_heartbeat":"3400000",` + counts + `"heartbeat_carried":true,"uptime":"0.000000000000000000"`, 0, true, true},
+	} {
+		got := getJSON(t, testAPIOn(t, chainStubNode(t, c.heartbeat)).HandleStatus, "/api/status")
+		if got["uptime"] != c.uptime || got["heartbeat_overdue"] != c.overdue || got["heartbeat_carried"] != c.carried {
+			t.Errorf("%s: uptime %v, overdue %v, carried %v", c.name, got["uptime"], got["heartbeat_overdue"], got["heartbeat_carried"])
+		}
 	}
 }
