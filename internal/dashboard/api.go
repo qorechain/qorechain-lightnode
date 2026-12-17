@@ -120,6 +120,13 @@ func (a *API) addHeartbeatAge(ctx context.Context, resp map[string]interface{}) 
 			resp["uptime"] = total / expected
 		}
 	}
+	// After registering again the chain reports uptime 0 until the node's
+	// first heartbeat in this registration: that is what it pays on, but not
+	// the node's record, so the screen says the figure is pending.
+	if node.LightNode.HeartbeatCarried {
+		resp["heartbeat_carried"] = true
+		resp["uptime_pending"] = true
+	}
 
 	last, err := strconv.ParseInt(node.LightNode.LastHeartbeat, 10, 64)
 	if err != nil || last <= 0 {
@@ -140,7 +147,6 @@ func (a *API) addHeartbeatAge(ctx context.Context, resp map[string]interface{}) 
 	// chain counts it from this registration until the node beats in it.
 	deadlineFrom := last
 	if node.LightNode.HeartbeatCarried {
-		resp["heartbeat_carried"] = true
 		if at, err := strconv.ParseInt(node.LightNode.RegisteredAt, 10, 64); err == nil && at > last {
 			deadlineFrom = at
 		}

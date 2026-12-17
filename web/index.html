@@ -118,7 +118,7 @@
                     </div>
                     <div class="stat-card">
                         <div class="stat-label">Uptime</div>
-                        <div class="stat-value success" x-text="fmtPercent(status?.uptime)"></div>
+                        <div class="stat-value success" x-text="status?.uptime_pending ? 'pending first heartbeat' : fmtPercent(status?.uptime)"></div>
                     </div>
                 </div>
 

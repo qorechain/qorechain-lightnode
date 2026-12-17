@@ -182,6 +182,9 @@ func TestStatusUsesTheChainsUptimeAndRegistration(t *testing.T) {
 		{"carried, silent past the deadline", `"registered_at":"3499000","last_heartbeat":"3400000",` + counts + `"heartbeat_carried":true,"uptime":"0.000000000000000000"`, 0, true, true},
 	} {
 		got := getJSON(t, testAPIOn(t, chainStubNode(t, c.heartbeat)).HandleStatus, "/api/status")
+		if (got["uptime_pending"] != nil) != (c.carried != nil) {
+			t.Errorf("%s: uptime_pending %v, want it set exactly when carried", c.name, got["uptime_pending"])
+		}
 		if got["uptime"] != c.uptime || got["heartbeat_overdue"] != c.overdue || got["heartbeat_carried"] != c.carried {
 			t.Errorf("%s: uptime %v, overdue %v, carried %v", c.name, got["uptime"], got["heartbeat_overdue"], got["heartbeat_carried"])
 		}
