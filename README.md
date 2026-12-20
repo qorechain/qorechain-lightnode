@@ -26,14 +26,14 @@
 
 **v3.1.4** - the SX image's bundled signer moves to `qorechaind` v3.2.0, the release mainnet runs since height 2,981,742 (25 September 2026). From that height the chain verifies only the v2 hybrid sign-bytes, and the v3.1.95 signer that 3.1.3 shipped still signed v1, so every heartbeat and reward claim from a 3.1.3 container is refused with code 21 (`pqc`). The v3.2.0 `tx pqc cosign` asks the node which form the network expects (`--sign-bytes auto`, its default), so the same image signs correctly on mainnet and on testnet. Nothing else changes: keys, config and data volumes carry over. The compose file builds the image from this repository, so update with `git pull && docker compose up -d --build lightnode-sx`; a plain `docker compose up` or `restart` reuses the old image and keeps the old signer. If you run `lightnode-sx` outside Docker with your own `qorechaind`, upgrade that binary to v3.2.0 from https://download.qore.host/mainnet/latest.json.
 
-**v3.1.3** — the release that lets an SX node actually live on chain. Registration is licence-gated by the tool as well as by the chain: `register` and `status` ask the chain for the `lightnode_operator` licence on `operator_address` and, without one, say so and where it is bought (dashboard, Tools -> Buy License) instead of printing commands the chain would refuse. Heartbeats are on by default and paced by the chain's own `last_heartbeat`; the daemon drives the `qorechaind` signer (generate, then post-quantum cosign), which the SX Docker image now bundles from the release channel with a pinned digest, so a container node stays active without a second install. The "auto-compound" loop, which signed a document the chain could never verify and logged a failure every hour, is replaced by an opt-in `auto_claim` of light-node rewards through the same signer; nothing re-delegates from the server. Both keyrings can sign with the key they hold (it was a stub). Also: the operator wallet explained by the tool (`keys list`/`create`/`show`, `operator_address` validated), `api_addr`, and `QORECHAIN_RPC_ADDR` finally honoured.
+**v3.1.3** - the release that lets an SX node actually live on chain. Registration is licence-gated by the tool as well as by the chain: `register` and `status` ask the chain for the `lightnode_operator` licence on `operator_address` and, without one, say so and where it is bought (dashboard, Tools -> Buy License) instead of printing commands the chain would refuse. Heartbeats are on by default and paced by the chain's own `last_heartbeat`; the daemon drives the `qorechaind` signer (generate, then post-quantum cosign), which the SX Docker image now bundles from the release channel with a pinned digest, so a container node stays active without a second install. The "auto-compound" loop, which signed a document the chain could never verify and logged a failure every hour, is replaced by an opt-in `auto_claim` of light-node rewards through the same signer; nothing re-delegates from the server. Both keyrings can sign with the key they hold (it was a stub). Also: the operator wallet explained by the tool (`keys list`/`create`/`show`, `operator_address` validated), `api_addr`, and `QORECHAIN_RPC_ADDR` finally honoured.
 
-**v3.1.1** — aligned with `qorechain-core@v3.0.2`. Adds a PQC regression test suite (keygen, sign, verify, and tamper-detection) that guards the v3.0.2 signature-verification fix, and runs it in CI. No runtime behaviour change from v3.1.0.
+**v3.1.1** - aligned with `qorechain-core@v3.0.2`. Adds a PQC regression test suite (keygen, sign, verify, and tamper-detection) that guards the v3.0.2 signature-verification fix, and runs it in CI. No runtime behaviour change from v3.1.0.
 
 Light node client for the QoreChain network. Provides two editions:
 
-- **SX (Server eXperience)** — headless daemon with CLI for server deployments
-- **UX (User eXperience)** — embedded web dashboard with CLI for desktop use
+- **SX (Server eXperience)** - headless daemon with CLI for server deployments
+- **UX (User eXperience)** - embedded web dashboard with CLI for desktop use
 
 ## Features
 
@@ -47,7 +47,7 @@ Light node client for the QoreChain network. Provides two editions:
 - Post-quantum cryptography support (Dilithium-5)
 - **Interactive onboarding wizard** that runs a PQC self-test, accepts the chain RPC endpoint, and imports or generates a Dilithium-5 validator key
 - **Local-only mode** so the node can prove its PQC stack works even before the chain itself is deployed
-- **Live PQC self-test** — `lightnode-sx selftest` runs keygen -> sign -> verify -> tamper-detection in under a second
+- **Live PQC self-test** - `lightnode-sx selftest` runs keygen -> sign -> verify -> tamper-detection in under a second
 
 ## Quick Start
 
